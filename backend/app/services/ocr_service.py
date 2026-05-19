@@ -14,6 +14,7 @@ from app.config import OCR_ENABLED, OCR_LANG
 
 logger = logging.getLogger(__name__)
 _ocr_engine: Any | None = None
+_ocr_init_failed = False
 _ocr_lock = Lock()
 
 
@@ -78,28 +79,35 @@ def _empty_result() -> dict[str, Any]:
 
 
 def _get_ocr_engine() -> Any | None:
-    global _ocr_engine
+    global _ocr_engine, _ocr_init_failed
     if not OCR_ENABLED:
+        return None
+    if _ocr_init_failed:
         return None
     if _ocr_engine is not None:
         return _ocr_engine
     with _ocr_lock:
+        if _ocr_init_failed:
+            return None
         if _ocr_engine is not None:
             return _ocr_engine
         try:
             from paddleocr import PaddleOCR
 
-            _ocr_engine = PaddleOCR(
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
-                use_textline_orientation=True,
-                lang=OCR_LANG,
-            )
+            # PaddleOCR 3.x can leave PaddleX partially initialized if unsupported
+            # keyword arguments are passed. Use the smallest stable constructor first.
+            _ocr_engine = PaddleOCR(lang=OCR_LANG)
         except TypeError:
-            from paddleocr import PaddleOCR
+            try:
+                from paddleocr import PaddleOCR
 
-            _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG)
+                _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG)
+            except Exception as exc:
+                _ocr_init_failed = True
+                logger.warning("PaddleOCR unavailable: %s", exc)
+                return None
         except Exception as exc:
+            _ocr_init_failed = True
             logger.warning("PaddleOCR unavailable: %s", exc)
             return None
     return _ocr_engine
