@@ -171,7 +171,7 @@ def _is_garbage_line(line: str) -> bool:
         return True
 
     # Для названия товара нужна хотя бы минимальная кириллица.
-    if len(cyr) < 4:
+    if len(cyr) < 2 and len(digits) < 4:
         return True
 
     # Смесь латиницы и кириллицы часто появляется от OCR на QR/шуме.
