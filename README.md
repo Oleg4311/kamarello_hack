@@ -1,18 +1,18 @@
 # Kamarello Hack
 
-Prototype for Lenta Tech Life Hack: Vercel React frontend uploads shelf videos, Render FastAPI backend detects price tags with YOLOv8, runs OCR/parsing on the best crops, and exports CSV/XLSX.
+Prototype for Lenta Tech Life Hack: Vercel React frontend uploads shelf videos, Render FastAPI stores jobs and reports, and an external Colab/local worker runs YOLO11/OCR/LLM processing.
 
 ## Architecture
 
 Current deployed scheme:
 
-`Vercel frontend -> Render backend -> YOLO/OCR processing -> CSV/XLSX download`
+`Vercel frontend -> Render lightweight backend -> Colab/local worker -> CSV/XLSX download`
 
 Frontend: https://kamarello-hack.vercel.app
 
 Backend: https://kamarello-backend.onrender.com
 
-Vercel only serves the React app. It does not run YOLO, OCR, or LLM code. All heavy video processing runs on the Render backend, and the frontend talks to it through HTTPS API calls.
+Vercel only serves the React app. Render only stores uploads, job state, and CSV/XLSX reports. Heavy YOLO/OCR/LLM processing runs in `worker/worker.py` on a local machine or Colab.
 
 ## API
 
@@ -22,16 +22,22 @@ Vercel only serves the React app. It does not run YOLO, OCR, or LLM code. All he
 - `GET /api/jobs/{job_id}` returns status, progress, metrics, preview rows, and report URLs.
 - `GET /api/jobs/{job_id}/download.csv` downloads CSV.
 - `GET /api/jobs/{job_id}/download.xlsx` downloads XLSX.
+- `GET /api/worker/jobs/next` is used by the external worker.
 
 ## Processing Pipeline
 
 The primary path is computer vision plus OCR, not VLM:
 
-1. YOLOv8 detects price tags in video frames.
-2. Tracking keeps the sharpest crop for each detected tag.
-3. PaddleOCR reads text from crop variants.
-4. Rule-based parser extracts product, prices, discounts, barcode, SKU, color, and promo symbols.
-5. Optional LLM refiner can improve fields using OCR text only, never images.
+1. Frontend uploads video to Render.
+2. Render creates a queued job and does not start ML processing.
+3. External worker polls `/api/worker/jobs/next`.
+4. Worker downloads the video from Render.
+5. YOLO11 detects price tags in video frames.
+6. Tracking keeps the best crop for each detected tag.
+7. PaddleOCR reads text from crop variants.
+8. Rule-based parser extracts product, prices, discounts, barcode, SKU, color, and promo symbols.
+9. Worker posts rows back to Render.
+10. Render creates CSV/XLSX and frontend downloads them.
 
 If OCR is disabled or unavailable, the backend does not crash. It still returns bbox/crop metadata and falls back to sample/mock output when needed.
 
@@ -47,11 +53,14 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Optional OCR dependencies:
+Worker:
 
 ```bash
-cd backend
-pip install -r requirements-ocr.txt
+pip install -r worker/requirements.txt
+set BACKEND_URL=https://kamarello-backend.onrender.com
+set WORKER_TOKEN=your-token
+set LENTA_DETECTOR_MODEL_PATH=C:\path\to\best.pt
+python worker/worker.py
 ```
 
 Frontend:
