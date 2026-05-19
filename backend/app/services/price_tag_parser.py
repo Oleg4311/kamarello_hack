@@ -52,12 +52,14 @@ def _looks_like_text_line(line: str) -> bool:
 def _price_candidates(line: str) -> list[str]:
     prices = []
     for rub, kop in PRICE_RE.findall(line):
+        if not kop and len(rub) < 2:
+            continue
         value = f"{rub}.{kop}" if kop else rub
         try:
             number = float(value)
         except ValueError:
             continue
-        if 1 <= number <= 99999 and len(rub) < 8:
+        if 10 <= number <= 99999 and len(rub) < 8:
             prices.append(value)
     return prices
 
