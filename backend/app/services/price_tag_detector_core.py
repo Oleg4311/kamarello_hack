@@ -1,35 +1,35 @@
 """
 Price Tag Detector & Tracker
-Detects price tags using the trained YOLO11 price-tag model, tracks them across frames,
-selects the sharpest frame per track, saves crop + CSV.
+
+Detects price tags using a trained YOLO price-tag model, tracks them across frames,
+selects the best readable frame per track, saves crop + CSV.
 """
 
-import cv2
+from __future__ import annotations
+
+import argparse
 import csv
+import logging
 import os
 import time
 import uuid
-import logging
-import argparse
-import numpy as np
-from pathlib import Path
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
 
 try:
     from ultralytics import YOLO
 except ImportError:
     raise ImportError("Run: pip install ultralytics")
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Data structures
-# ──────────────────────────────────────────────────────────────────────────────
 
 @dataclass
 class FrameSnapshot:
-    """Single frame data for a tracked object."""
     frame_timestamp_ms: float
-    bbox: Tuple[int, int, int, int]  # x_min, y_min, x_max, y_max
+    bbox: Tuple[int, int, int, int]
     confidence: float
     sharpness: float
     quality_score: float
@@ -38,7 +38,6 @@ class FrameSnapshot:
 
 @dataclass
 class Track:
-    """Lifecycle of one detected price tag."""
     track_id: int
     unique_id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     best: Optional[FrameSnapshot] = None
@@ -50,27 +49,49 @@ class Track:
         if self.best is None or snapshot.quality_score > self.best.quality_score:
             self.best = snapshot
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Sharpness metric
-# ──────────────────────────────────────────────────────────────────────────────
 
 def laplacian_variance(gray_crop: np.ndarray) -> float:
-    """Higher = sharper. Fast and reliable focus measure."""
     if gray_crop.size == 0:
         return 0.0
     return float(cv2.Laplacian(gray_crop, cv2.CV_64F).var())
 
 
-def tenengrad(gray_crop: np.ndarray) -> float:
-    """Gradient energy – alternative sharpness metric."""
-    gx = cv2.Sobel(gray_crop, cv2.CV_64F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray_crop, cv2.CV_64F, 0, 1, ksize=3)
-    return float(np.mean(gx**2 + gy**2))
-
-
 def sharpness_score(crop_bgr: np.ndarray) -> float:
+    if crop_bgr.size == 0:
+        return 0.0
+
     gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-    return laplacian_variance(gray)
+
+    h, w = gray.shape[:2]
+    if h <= 10 or w <= 10:
+        return 0.0
+
+    # Не считаем резкость по краям/QR/фону.
+    # Берём центральную область, где чаще находится полезный текст.
+    y1, y2 = int(h * 0.20), int(h * 0.85)
+    x1, x2 = int(w * 0.08), int(w * 0.92)
+    roi = gray[y1:y2, x1:x2]
+
+    return laplacian_variance(roi)
+
+
+def glare_penalty(crop_bgr: np.ndarray) -> float:
+    if crop_bgr.size == 0:
+        return 0.0
+
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+    white_ratio = float(np.mean(gray > 245))
+    dark_ratio = float(np.mean(gray < 10))
+
+    penalty = 0.0
+
+    if white_ratio > 0.18:
+        penalty += min((white_ratio - 0.18) * 2.0, 0.35)
+
+    if dark_ratio > 0.20:
+        penalty += min((dark_ratio - 0.20) * 1.5, 0.25)
+
+    return min(penalty, 0.5)
 
 
 def quality_score(
@@ -83,11 +104,34 @@ def quality_score(
     frame_width: int,
     frame_height: int,
 ) -> float:
-    sharp = min(sharpness_score(crop_bgr) / 500.0, 1.0)
-    area = min(((x_max - x_min) * (y_max - y_min)) / max(frame_width * frame_height, 1), 1.0)
-    ratio = max(x_max - x_min, 1) / max(y_max - y_min, 1)
-    aspect = 1.0 if 0.8 <= ratio <= 4.0 else (ratio / 0.8 if ratio < 0.8 else 4.0 / ratio)
-    return 0.40 * sharp + 0.30 * min(float(confidence), 1.0) + 0.20 * area + 0.10 * aspect
+    h, w = crop_bgr.shape[:2]
+    if h <= 0 or w <= 0:
+        return 0.0
+
+    sharp = min(sharpness_score(crop_bgr) / 800.0, 1.0)
+
+    crop_area = (x_max - x_min) * (y_max - y_min)
+    frame_area = max(frame_width * frame_height, 1)
+    area = min(crop_area / frame_area, 1.0)
+
+    ratio = max(w, 1) / max(h, 1)
+    aspect = 1.0 if 0.7 <= ratio <= 3.8 else 0.2
+
+    too_small_penalty = 0.0 if min(w, h) >= 120 else 0.4
+    blur_penalty = 0.25 if sharp < 0.12 else 0.0
+    light_penalty = glare_penalty(crop_bgr)
+
+    score = (
+        0.35 * sharp
+        + 0.35 * min(float(confidence), 1.0)
+        + 0.20 * area
+        + 0.10 * aspect
+        - too_small_penalty
+        - blur_penalty
+        - light_penalty
+    )
+
+    return max(float(score), 0.0)
 
 
 def expand_bbox(
@@ -101,8 +145,10 @@ def expand_bbox(
 ) -> Tuple[int, int, int, int]:
     width = max(x_max - x_min, 1)
     height = max(y_max - y_min, 1)
+
     pad_x = int(round(width * padding))
     pad_y = int(round(height * padding))
+
     return (
         max(0, x_min - pad_x),
         max(0, y_min - pad_y),
@@ -110,33 +156,17 @@ def expand_bbox(
         min(frame_height, y_max + pad_y),
     )
 
-# ──────────────────────────────────────────────────────────────────────────────
-# IoU helper for simple tracker fallback
-# ──────────────────────────────────────────────────────────────────────────────
-
-def iou(b1, b2) -> float:
-    x1, y1, w1, h1 = b1
-    x2, y2, w2, h2 = b2
-    ix = max(x1, x2); iy = max(y1, y2)
-    ix2 = min(x1+w1, x2+w2); iy2 = min(y1+h1, y2+h2)
-    inter = max(0, ix2-ix) * max(0, iy2-iy)
-    union = w1*h1 + w2*h2 - inter
-    return inter / union if union > 0 else 0.0
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Core processor
-# ──────────────────────────────────────────────────────────────────────────────
 
 class PriceTagProcessor:
     def __init__(
         self,
         model_path: str,
         output_dir: str,
-        conf_threshold: float = 0.35,
-        iou_threshold: float = 0.45,
-        max_missed_frames: int = 30,
+        conf_threshold: float = 0.55,
+        iou_threshold: float = 0.60,
+        max_missed_frames: int = 45,
         use_gpu: bool = True,
-        min_crop_px: int = 20,
+        min_crop_px: int = 80,
         crop_padding: float | None = None,
     ):
         self.output_dir = Path(output_dir)
@@ -148,23 +178,21 @@ class PriceTagProcessor:
         self.max_missed_frames = max_missed_frames
         self.min_crop_px = min_crop_px
         self.crop_padding = (
-            float(os.getenv("LENTA_DETECTOR_CROP_PADDING", "0.45"))
+            float(os.getenv("LENTA_DETECTOR_CROP_PADDING", "0.04"))
             if crop_padding is None
             else float(crop_padding)
         )
 
         device = "0" if use_gpu else "cpu"
-        logging.info(f"Loading model: {model_path}  device={device}")
+        logging.info(f"Loading model: {model_path} device={device}")
+
         self.model = YOLO(model_path)
         self.device = device
 
         self.tracks: Dict[int, Track] = {}
         self.finished_tracks: List[Track] = []
 
-    # ── video processing ──────────────────────────────────────────────────────
-
     def process_video(self, video_path: str) -> List[dict]:
-        """Process one video. Returns list of result dicts."""
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise IOError(f"Cannot open video: {video_path}")
@@ -173,7 +201,12 @@ class PriceTagProcessor:
         frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        logging.info(f"Video: {video_path}  fps={fps:.2f}  frames={total}")
+
+        logging.info(
+            f"Video: {video_path} fps={fps:.2f} frames={total} "
+            f"size={frame_width}x{frame_height}"
+        )
+
         cap.release()
 
         frame_idx = 0
@@ -188,6 +221,7 @@ class PriceTagProcessor:
             persist=True,
             verbose=False,
             agnostic_nms=True,
+            tracker="bytetrack.yaml",
         ):
             frame_timestamp_ms = (frame_idx / fps) * 1000.0
             frame_bgr = result.orig_img
@@ -197,11 +231,18 @@ class PriceTagProcessor:
                 track_ids = result.boxes.id.cpu().numpy().astype(int)
                 confidences = result.boxes.conf.cpu().numpy()
 
-                for (x1, y1, x2, y2), tid, confidence in zip(boxes_xyxy, track_ids, confidences):
+                for (x1, y1, x2, y2), tid, confidence in zip(
+                    boxes_xyxy,
+                    track_ids,
+                    confidences,
+                ):
                     x_min = max(0, int(x1))
                     y_min = max(0, int(y1))
                     x_max = min(frame_width, int(x2))
                     y_max = min(frame_height, int(y2))
+
+                    if x_max <= x_min or y_max <= y_min:
+                        continue
 
                     crop_x_min, crop_y_min, crop_x_max, crop_y_max = expand_bbox(
                         x_min,
@@ -214,11 +255,26 @@ class PriceTagProcessor:
                     )
 
                     crop = frame_bgr[crop_y_min:crop_y_max, crop_x_min:crop_x_max]
+
                     if crop.shape[0] < self.min_crop_px or crop.shape[1] < self.min_crop_px:
                         continue
 
                     sharpness = sharpness_score(crop)
-                    quality = quality_score(crop, confidence, crop_x_min, crop_y_min, crop_x_max, crop_y_max, frame_width, frame_height)
+
+                    quality = quality_score(
+                        crop,
+                        confidence,
+                        crop_x_min,
+                        crop_y_min,
+                        crop_x_max,
+                        crop_y_max,
+                        frame_width,
+                        frame_height,
+                    )
+
+                    if quality <= 0:
+                        continue
+
                     snap = FrameSnapshot(
                         frame_timestamp_ms=frame_timestamp_ms,
                         bbox=(crop_x_min, crop_y_min, crop_x_max, crop_y_max),
@@ -230,9 +286,9 @@ class PriceTagProcessor:
 
                     if tid not in self.tracks:
                         self.tracks[tid] = Track(track_id=tid)
+
                     self.tracks[tid].update(snap, frame_idx)
 
-            # Retire tracks not seen for a while
             for tid, track in list(self.tracks.items()):
                 if frame_idx - track.last_seen_frame > self.max_missed_frames:
                     track.finished = True
@@ -240,65 +296,77 @@ class PriceTagProcessor:
                     del self.tracks[tid]
 
             frame_idx += 1
+
             if frame_idx % 100 == 0:
                 elapsed = time.time() - t0
-                logging.info(f"  frame {frame_idx}/{total}  elapsed={elapsed:.1f}s")
+                logging.info(f"frame {frame_idx}/{total} elapsed={elapsed:.1f}s")
 
-        # Retire all remaining tracks
         for track in self.tracks.values():
             track.finished = True
             self.finished_tracks.append(track)
+
         self.tracks.clear()
 
-        # Save results
         video_name = Path(video_path).stem
         results = self._save_results(video_name)
         self.finished_tracks.clear()
-        return results
 
-    # ── save crops + return records ───────────────────────────────────────────
+        return results
 
     def _save_results(self, video_name: str) -> List[dict]:
         records = []
+
         for track in self.finished_tracks:
             if track.best is None:
                 continue
+
             snap = track.best
             x_min, y_min, x_max, y_max = snap.bbox
             ts = int(round(snap.frame_timestamp_ms))
 
-            # Filename: videoname__uniqueid__timestampms.jpg
             img_name = f"{video_name}__{track.unique_id}__{ts}ms.jpg"
             img_path = self.crops_dir / img_name
-            cv2.imwrite(str(img_path), snap.frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
 
-            records.append({
-                "filename": video_name,
-                "track_id": track.track_id,
-                "unique_id": track.unique_id,
-                "frame_timestamp_ms": ts,
-                "x_min": x_min,
-                "y_min": y_min,
-                "x_max": x_max,
-                "y_max": y_max,
-                "confidence": round(snap.confidence, 4),
-                "sharpness": round(snap.sharpness, 2),
-                "quality_score": round(snap.quality_score, 4),
-                "crop_file": img_name,
-            })
+            cv2.imwrite(
+                str(img_path),
+                snap.frame,
+                [cv2.IMWRITE_JPEG_QUALITY, 98],
+            )
 
-        logging.info(f"  Saved {len(records)} crops for '{video_name}'")
+            records.append(
+                {
+                    "filename": video_name,
+                    "track_id": track.track_id,
+                    "unique_id": track.unique_id,
+                    "frame_timestamp_ms": ts,
+                    "x_min": x_min,
+                    "y_min": y_min,
+                    "x_max": x_max,
+                    "y_max": y_max,
+                    "confidence": round(snap.confidence, 4),
+                    "sharpness": round(snap.sharpness, 2),
+                    "quality_score": round(snap.quality_score, 4),
+                    "crop_file": img_name,
+                }
+            )
+
+        logging.info(f"Saved {len(records)} crops for '{video_name}'")
         return records
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# CSV writer
-# ──────────────────────────────────────────────────────────────────────────────
-
 CSV_FIELDS = [
-    "filename", "track_id", "unique_id",
-    "frame_timestamp_ms", "x_min", "y_min", "x_max", "y_max",
-    "confidence", "sharpness", "quality_score", "crop_file",
+    "filename",
+    "track_id",
+    "unique_id",
+    "frame_timestamp_ms",
+    "x_min",
+    "y_min",
+    "x_max",
+    "y_max",
+    "confidence",
+    "sharpness",
+    "quality_score",
+    "crop_file",
 ]
 
 
@@ -307,12 +375,9 @@ def write_csv(records: List[dict], csv_path: str):
         writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         writer.writeheader()
         writer.writerows(records)
-    logging.info(f"CSV saved: {csv_path}  ({len(records)} rows)")
 
+    logging.info(f"CSV saved: {csv_path} ({len(records)} rows)")
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Entry point
-# ──────────────────────────────────────────────────────────────────────────────
 
 def main():
     logging.basicConfig(
@@ -322,41 +387,62 @@ def main():
     )
 
     parser = argparse.ArgumentParser(description="Price-tag detector & tracker")
+
     parser.add_argument(
-        "--videos", nargs="+", required=True,
+        "--videos",
+        nargs="+",
+        required=True,
         help="Path(s) to input video file(s). Glob patterns supported.",
     )
+
     parser.add_argument(
-        "--model", default="runs/train/yolo11/weights/best.pt",
-        help="Path to trained YOLO11 price-tag weights",
+        "--model",
+        default="runs/train/yolo11/weights/best.pt",
+        help="Path to trained YOLO price-tag weights",
     )
+
     parser.add_argument(
-        "--output", default="output",
+        "--output",
+        default="output",
         help="Output directory for crops and CSV",
     )
+
     parser.add_argument(
-        "--conf", type=float, default=0.35,
-        help="Detection confidence threshold (0..1)",
+        "--conf",
+        type=float,
+        default=0.55,
+        help="Detection confidence threshold",
     )
+
     parser.add_argument(
-        "--iou", type=float, default=0.45,
+        "--iou",
+        type=float,
+        default=0.60,
         help="NMS IoU threshold",
     )
+
     parser.add_argument(
-        "--max-missed", type=int, default=30,
+        "--max-missed",
+        type=int,
+        default=45,
         help="Frames without detection before track is retired",
     )
+
     parser.add_argument(
-        "--cpu", action="store_true",
-        help="Force CPU inference (disables CUDA)",
+        "--cpu",
+        action="store_true",
+        help="Force CPU inference",
     )
+
     args = parser.parse_args()
 
-    # Expand glob patterns
     from glob import glob
+
     video_paths = []
+
     for pattern in args.videos:
         matched = glob(pattern)
+
         if matched:
             video_paths.extend(matched)
         elif Path(pattern).exists():
@@ -378,8 +464,10 @@ def main():
     )
 
     all_records = []
+
     for vp in video_paths:
         logging.info(f"=== Processing: {vp} ===")
+
         try:
             records = processor.process_video(vp)
             all_records.extend(records)
@@ -388,6 +476,7 @@ def main():
 
     csv_path = str(Path(args.output) / "results.csv")
     write_csv(all_records, csv_path)
+
     logging.info(f"Done. Total price tags saved: {len(all_records)}")
 
 
