@@ -46,12 +46,24 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
         ocr_result = extract_ocr_payload(crop_path) if crop_name else {
             "raw_lines": [], "merged_rows": [], "markdown_table": "", "plain_text": ""
         }
+        ocr_lines_count = len(ocr_result.get("raw_lines", []))
         parsed = parse_price_tag_ocr(ocr_result, crop_path if crop_path.exists() else None)
+        before_llm = dict(parsed)
+        llm_status = "disabled"
         if LLM_REFINER_ENABLED:
             parsed = refine_with_llm(ocr_result.get("markdown_table") or ocr_result.get("plain_text", ""), parsed)
+            llm_status = "used" if parsed != before_llm else "no_change_or_failed"
         codes = read_codes_from_image(crop_path) if crop_path.exists() else {"qr": "", "barcode": ""}
         if codes.get("barcode") and not parsed.get("barcode"):
             parsed["barcode"] = codes["barcode"]
+        processing_meta = (
+            f"pipeline=yolo_ocr_rules; "
+            f"ocr_lines={ocr_lines_count}; "
+            f"llm={llm_status}; "
+            f"crop={crop_name}; "
+            f"track_id={record.get('tracker_id', '')}; "
+            f"sharpness={record.get('sharpness', '')}"
+        )
 
         rows.append({
             'filename': video_path.name,
@@ -65,10 +77,7 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
             'print_datetime': parsed.get('print_datetime', ''),
             'code': parsed.get('code', ''),
             'additional_info': (
-                f"{parsed.get('additional_info', '')}; "
-                f"cv_detector crop={crop_name}; "
-                f"track_id={record.get('tracker_id', '')}; "
-                f"sharpness={record.get('sharpness', '')}"
+                f"{parsed.get('additional_info', '')}; {processing_meta}"
             ).strip('; '),
             'color': parsed.get('color', ''),
             'special_symbols': parsed.get('special_symbols', ''),

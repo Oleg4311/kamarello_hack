@@ -24,11 +24,29 @@ LENTA_MAX_CROPS_PER_VIDEO=300
 MAX_UPLOAD_MB=250
 ```
 
+Optional Docker build args:
+
+```env
+INSTALL_OCR=1
+INSTALL_LLM=1
+```
+
+Leave `INSTALL_LLM=0` until a `.gguf` model is mounted or baked into the image.
+
 If the free instance cannot handle PaddleOCR memory usage:
 
 ```env
 LENTA_USE_OCR=0
 ```
+
+For local GGUF LLM refinement, install `backend/requirements-llm.txt`, mount or bake a small `.gguf` model into the backend image, then set:
+
+```env
+LENTA_USE_LLM_REFINER=1
+LENTA_LLM_MODEL_PATH=/app/models/qwen2.5-3b-instruct-q4_k_m.gguf
+```
+
+Keep `LENTA_USE_LLM_REFINER=0` until the model file is really present. Otherwise the backend will safely skip LLM refinement.
 
 ## Frontend on Vercel
 

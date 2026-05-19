@@ -41,3 +41,23 @@ LENTA_MAX_CROPS_PER_VIDEO=300
 ```
 
 Set `LENTA_USE_OCR=0` if PaddleOCR is too heavy for the instance.
+
+Docker build args:
+
+```text
+INSTALL_OCR=1
+INSTALL_LLM=1
+```
+
+Optional LLM refinement requires:
+
+```bash
+pip install -r requirements-llm.txt
+```
+
+and a mounted `.gguf` model path:
+
+```text
+LENTA_USE_LLM_REFINER=1
+LENTA_LLM_MODEL_PATH=/app/models/qwen2.5-3b-instruct-q4_k_m.gguf
+```

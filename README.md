@@ -96,6 +96,15 @@ LENTA_OCR_LANG=ru
 LENTA_MAX_CROPS_PER_VIDEO=300
 ```
 
+Docker build args for optional heavy dependencies:
+
+```text
+INSTALL_OCR=1
+INSTALL_LLM=1
+```
+
+Use `INSTALL_LLM=1` only if you also provide a real `.gguf` model file path through `LENTA_LLM_MODEL_PATH`.
+
 If PaddleOCR does not fit into the free Render instance or crashes because of memory, set:
 
 ```text
@@ -111,7 +120,13 @@ LENTA_USE_LLM_REFINER=1
 LENTA_LLM_MODEL_PATH=/path/to/qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
-Use a small quantized text model such as Qwen2.5-3B-Instruct Q4_K_M. Do not use 7B on free Render.
+Install optional LLM dependency in the backend image or shell:
+
+```bash
+pip install -r requirements-llm.txt
+```
+
+Use a small quantized text model such as Qwen2.5-3B-Instruct Q4_K_M. Do not use 7B on free Render. The CSV `additional_info` field includes runtime markers such as `pipeline=yolo_ocr_rules`, `ocr_lines=...`, and `llm=used/no_change_or_failed/disabled`.
 
 ## Frontend API URL
 
