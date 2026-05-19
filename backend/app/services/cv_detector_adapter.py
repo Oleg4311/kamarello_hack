@@ -30,8 +30,9 @@ REQUIRED_COLUMNS = [
 ]
 
 PRICE_TAG_KEYWORDS = (
-    "цена", "карт", "руб", "скид", "без карт", "с карт", "по карте",
-    "штрих", "акци", "выгода", "товар",
+    "\u0446\u0435\u043d\u0430", "\u043a\u0430\u0440\u0442", "\u0440\u0443\u0431", "\u0441\u043a\u0438\u0434",
+    "\u0431\u0435\u0437 \u043a\u0430\u0440\u0442", "\u0441 \u043a\u0430\u0440\u0442", "\u043f\u043e \u043a\u0430\u0440\u0442\u0435",
+    "\u0448\u0442\u0440\u0438\u0445", "\u0430\u043a\u0446\u0438", "\u0432\u044b\u0433\u043e\u0434\u0430", "\u0442\u043e\u0432\u0430\u0440",
 )
 PRICE_LIKE_RE = re.compile(r"(?<!\d)\d{2,4}\s*[,.]\s*\d{2}(?!\d)|(?<!\d)\d{2,4}\s+\d{2}(?!\d)")
 DISCOUNT_LIKE_RE = re.compile(r"-\s?\d{1,2}\s?%")
@@ -72,6 +73,7 @@ def _load_processor_class():
 
 def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFrame:
     rows = []
+    rejected_rows = []
     for record in records[:MAX_CROPS_PER_VIDEO]:
         x = int(record.get('x_min', 0) or 0)
         y = int(record.get('y_min', 0) or 0)
@@ -93,8 +95,7 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
         codes = read_codes_from_image(crop_path) if crop_path.exists() else {"qr": "", "barcode": ""}
         if codes.get("barcode") and not parsed.get("barcode"):
             parsed["barcode"] = codes["barcode"]
-        if not _has_price_tag_evidence(ocr_result, parsed, codes):
-            continue
+        accepted = _has_price_tag_evidence(ocr_result, parsed, codes)
         processing_meta = (
             f"pipeline=yolo_ocr_rules; "
             f"ocr_lines={ocr_lines_count}; "
@@ -106,7 +107,7 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
             f"sharpness={record.get('sharpness', '')}"
         )
 
-        rows.append({
+        row = {
             'filename': video_path.name,
             'product_name': parsed.get('product_name', ''),
             'price_default': parsed.get('price_default', ''),
@@ -138,7 +139,18 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
             'wholesale_level_2_price': '',
             'action_price_qr': '',
             'action_code_qr': '',
-        })
+        }
+        if accepted:
+            rows.append(row)
+        else:
+            row["additional_info"] = (
+                f"{row['additional_info']}; rejected=no_price_tag_evidence; {processing_meta}"
+            ).strip('; ')
+            row["_debug_quality"] = float(record.get("quality_score", 0) or 0)
+            rejected_rows.append(row)
+    if not rows and rejected_rows:
+        rejected_rows.sort(key=lambda item: item.get("_debug_quality", 0), reverse=True)
+        rows = [{k: v for k, v in row.items() if k != "_debug_quality"} for row in rejected_rows[: min(20, MAX_CROPS_PER_VIDEO)]]
     return pd.DataFrame(rows, columns=REQUIRED_COLUMNS)
 
 
