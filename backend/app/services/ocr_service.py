@@ -270,7 +270,7 @@ def _line_is_probably_noise(text: str, score: float) -> bool:
     if not stripped:
         return True
 
-    if score < 0.72:
+    if score < 0.45:
         return True
 
     if len(stripped) <= 2:
@@ -304,7 +304,7 @@ def _line_is_probably_noise(text: str, score: float) -> bool:
     if letters < 4 and digits < 4:
         return True
 
-    if cyr < 3 and latin > cyr * 0.7:
+    if cyr < 2 and digits < 4 and latin > cyr * 0.7:
         return True
 
     return False
@@ -447,7 +447,7 @@ def run_multi_variant_ocr(
 def merge_text_by_rows(
     results: dict[str, list[dict[str, Any]]],
     y_threshold: int = 28,
-    score_threshold: float = 0.72,
+    score_threshold: float = 0.45,
     global_y_merge_threshold: int = 18,
 ) -> pd.DataFrame:
     prep_row_data: dict[str, dict[float, str]] = {}

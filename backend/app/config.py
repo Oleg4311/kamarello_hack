@@ -46,7 +46,7 @@ DETECTOR_ENABLED = _env_bool("LENTA_USE_CV_DETECTOR", "1")
 DETECTOR_FORCE_CPU = _env_bool("LENTA_DETECTOR_CPU", "1")
 
 # Было 0.35 — тащило слишком много мусорных bbox.
-DETECTOR_CONF = float(os.getenv("LENTA_DETECTOR_CONF", "0.55"))
+DETECTOR_CONF = float(os.getenv("LENTA_DETECTOR_CONF", "0.40"))
 
 # Было 0.45 — чаще плодило пересекающиеся/дублирующие боксы.
 DETECTOR_IOU = float(os.getenv("LENTA_DETECTOR_IOU", "0.60"))

@@ -162,7 +162,7 @@ class PriceTagProcessor:
         self,
         model_path: str,
         output_dir: str,
-        conf_threshold: float = 0.55,
+        conf_threshold: float = 0.40,
         iou_threshold: float = 0.60,
         max_missed_frames: int = 45,
         use_gpu: bool = True,
