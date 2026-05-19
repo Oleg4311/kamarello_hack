@@ -101,9 +101,13 @@ Docker build args for optional heavy dependencies:
 ```text
 INSTALL_OCR=1
 INSTALL_LLM=1
+DETECTOR_MODEL_URL=https://direct-link-to-trained-detector.pt
+LLM_MODEL_URL=https://direct-link-to-model.gguf
 ```
 
-Use `INSTALL_LLM=1` only if you also provide a real `.gguf` model file path through `LENTA_LLM_MODEL_PATH`.
+Use `DETECTOR_MODEL_URL` to bake a trained price-tag model into `/app/models/detector.pt`. Then set `LENTA_DETECTOR_MODEL_PATH=/app/models/detector.pt`.
+
+Use `INSTALL_LLM=1` and `LLM_MODEL_URL` only if you also provide a real `.gguf` model. The Dockerfile saves it as `/app/models/llm.gguf`, so set `LENTA_LLM_MODEL_PATH=/app/models/llm.gguf`.
 
 If PaddleOCR does not fit into the free Render instance or crashes because of memory, set:
 
@@ -117,7 +121,7 @@ Optional LLM mode:
 
 ```text
 LENTA_USE_LLM_REFINER=1
-LENTA_LLM_MODEL_PATH=/path/to/qwen2.5-3b-instruct-q4_k_m.gguf
+LENTA_LLM_MODEL_PATH=/app/models/llm.gguf
 ```
 
 Install optional LLM dependency in the backend image or shell:

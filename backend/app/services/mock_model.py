@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 import pandas as pd
 
+from app.config import DETECTOR_ENABLED
 from app.services.cv_detector_adapter import try_analyze_with_cv_detector
 
 REQUIRED_COLUMNS = [
@@ -52,12 +53,17 @@ def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) ->
     try:
         detected = try_analyze_with_cv_detector(video_path, progress_callback)
         if detected is not None and not detected.empty:
-            detected.attrs['mode'] = 'cv-detector-yolov8-tracking'
+            detected.attrs['mode'] = 'cv-detector-yolo11-tracking'
             return detected
     except Exception as exc:
+        if DETECTOR_ENABLED:
+            raise
         if progress_callback:
             progress_callback(8)
         print(f'CV detector unavailable, falling back to sample/mock adapter: {exc}')
+
+    if DETECTOR_ENABLED:
+        raise RuntimeError('YOLO11 detector finished without price-tag records')
 
     # Fallback for demo and for environments without local CV dependencies/model weights.
     for p in (10, 25, 45, 70, 90):

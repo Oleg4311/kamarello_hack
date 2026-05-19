@@ -1,6 +1,6 @@
 """
 Price Tag Detector & Tracker
-Detects price tags using YOLOv8n, tracks them across frames,
+Detects price tags using the trained YOLO11 price-tag model, tracks them across frames,
 selects the sharpest frame per track, saves crop + CSV.
 """
 
@@ -27,10 +27,12 @@ except ImportError:
 @dataclass
 class FrameSnapshot:
     """Single frame data for a tracked object."""
-    timestamp_ms: float          # ms from video start
-    bbox: Tuple[int, int, int, int]  # x, y, w, h (absolute pixels)
+    frame_timestamp_ms: float
+    bbox: Tuple[int, int, int, int]  # x_min, y_min, x_max, y_max
+    confidence: float
     sharpness: float
-    frame: Optional[np.ndarray] = None  # stored only for best frame
+    quality_score: float
+    frame: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -44,7 +46,7 @@ class Track:
 
     def update(self, snapshot: FrameSnapshot, frame_idx: int):
         self.last_seen_frame = frame_idx
-        if self.best is None or snapshot.sharpness > self.best.sharpness:
+        if self.best is None or snapshot.quality_score > self.best.quality_score:
             self.best = snapshot
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -68,6 +70,23 @@ def tenengrad(gray_crop: np.ndarray) -> float:
 def sharpness_score(crop_bgr: np.ndarray) -> float:
     gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
     return laplacian_variance(gray)
+
+
+def quality_score(
+    crop_bgr: np.ndarray,
+    confidence: float,
+    x_min: int,
+    y_min: int,
+    x_max: int,
+    y_max: int,
+    frame_width: int,
+    frame_height: int,
+) -> float:
+    sharp = min(sharpness_score(crop_bgr) / 500.0, 1.0)
+    area = min(((x_max - x_min) * (y_max - y_min)) / max(frame_width * frame_height, 1), 1.0)
+    ratio = max(x_max - x_min, 1) / max(y_max - y_min, 1)
+    aspect = 1.0 if 0.8 <= ratio <= 4.0 else (ratio / 0.8 if ratio < 0.8 else 4.0 / ratio)
+    return 0.40 * sharp + 0.30 * min(float(confidence), 1.0) + 0.20 * area + 0.10 * aspect
 
 # ──────────────────────────────────────────────────────────────────────────────
 # IoU helper for simple tracker fallback
@@ -111,7 +130,7 @@ class PriceTagProcessor:
         self.model = YOLO(model_path)
         self.device = device
 
-        self.tracks: Dict[int, Track] = {}   # tracker_id → Track
+        self.tracks: Dict[int, Track] = {}
         self.finished_tracks: List[Track] = []
 
     # ── video processing ──────────────────────────────────────────────────────
@@ -123,8 +142,11 @@ class PriceTagProcessor:
             raise IOError(f"Cannot open video: {video_path}")
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         logging.info(f"Video: {video_path}  fps={fps:.2f}  frames={total}")
+        cap.release()
 
         frame_idx = 0
         t0 = time.time()
@@ -137,28 +159,34 @@ class PriceTagProcessor:
             iou=self.iou_threshold,
             persist=True,
             verbose=False,
+            agnostic_nms=True,
         ):
-            timestamp_ms = (frame_idx / fps) * 1000.0
+            frame_timestamp_ms = (frame_idx / fps) * 1000.0
             frame_bgr = result.orig_img
 
             if result.boxes is not None and result.boxes.id is not None:
                 boxes_xyxy = result.boxes.xyxy.cpu().numpy().astype(int)
                 track_ids = result.boxes.id.cpu().numpy().astype(int)
+                confidences = result.boxes.conf.cpu().numpy()
 
-                for (x1, y1, x2, y2), tid in zip(boxes_xyxy, track_ids):
-                    x, y = max(0, x1), max(0, y1)
-                    w = max(1, x2 - x1)
-                    h = max(1, y2 - y1)
+                for (x1, y1, x2, y2), tid, confidence in zip(boxes_xyxy, track_ids, confidences):
+                    x_min = max(0, int(x1))
+                    y_min = max(0, int(y1))
+                    x_max = min(frame_width, int(x2))
+                    y_max = min(frame_height, int(y2))
 
-                    crop = frame_bgr[y:y+h, x:x+w]
+                    crop = frame_bgr[y_min:y_max, x_min:x_max]
                     if crop.shape[0] < self.min_crop_px or crop.shape[1] < self.min_crop_px:
                         continue
 
-                    score = sharpness_score(crop)
+                    sharpness = sharpness_score(crop)
+                    quality = quality_score(crop, confidence, x_min, y_min, x_max, y_max, frame_width, frame_height)
                     snap = FrameSnapshot(
-                        timestamp_ms=timestamp_ms,
-                        bbox=(x, y, w, h),
-                        sharpness=score,
+                        frame_timestamp_ms=frame_timestamp_ms,
+                        bbox=(x_min, y_min, x_max, y_max),
+                        confidence=float(confidence),
+                        sharpness=sharpness,
+                        quality_score=quality,
                         frame=crop.copy(),
                     )
 
@@ -177,8 +205,6 @@ class PriceTagProcessor:
             if frame_idx % 100 == 0:
                 elapsed = time.time() - t0
                 logging.info(f"  frame {frame_idx}/{total}  elapsed={elapsed:.1f}s")
-
-        cap.release()
 
         # Retire all remaining tracks
         for track in self.tracks.values():
@@ -200,8 +226,8 @@ class PriceTagProcessor:
             if track.best is None:
                 continue
             snap = track.best
-            x, y, w, h = snap.bbox
-            ts = int(round(snap.timestamp_ms))
+            x_min, y_min, x_max, y_max = snap.bbox
+            ts = int(round(snap.frame_timestamp_ms))
 
             # Filename: videoname__uniqueid__timestampms.jpg
             img_name = f"{video_name}__{track.unique_id}__{ts}ms.jpg"
@@ -209,15 +235,17 @@ class PriceTagProcessor:
             cv2.imwrite(str(img_path), snap.frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
 
             records.append({
-                "video": video_name,
+                "filename": video_name,
+                "track_id": track.track_id,
                 "unique_id": track.unique_id,
-                "tracker_id": track.track_id,
-                "timestamp_ms": ts,
-                "x": x,
-                "y": y,
-                "w": w,
-                "h": h,
+                "frame_timestamp_ms": ts,
+                "x_min": x_min,
+                "y_min": y_min,
+                "x_max": x_max,
+                "y_max": y_max,
+                "confidence": round(snap.confidence, 4),
                 "sharpness": round(snap.sharpness, 2),
+                "quality_score": round(snap.quality_score, 4),
                 "crop_file": img_name,
             })
 
@@ -230,9 +258,9 @@ class PriceTagProcessor:
 # ──────────────────────────────────────────────────────────────────────────────
 
 CSV_FIELDS = [
-    "video", "unique_id", "tracker_id",
-    "timestamp_ms", "x", "y", "w", "h",
-    "sharpness", "crop_file",
+    "filename", "track_id", "unique_id",
+    "frame_timestamp_ms", "x_min", "y_min", "x_max", "y_max",
+    "confidence", "sharpness", "quality_score", "crop_file",
 ]
 
 
@@ -261,8 +289,8 @@ def main():
         help="Path(s) to input video file(s). Glob patterns supported.",
     )
     parser.add_argument(
-        "--model", default="models/yolov8n.pt",
-        help="Path to YOLO model weights (default: models/yolov8n.pt)",
+        "--model", default="runs/train/yolo11/weights/best.pt",
+        help="Path to trained YOLO11 price-tag weights",
     )
     parser.add_argument(
         "--output", default="output",
