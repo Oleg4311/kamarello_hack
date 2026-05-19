@@ -29,9 +29,11 @@ Optional Docker build args:
 ```env
 INSTALL_OCR=1
 INSTALL_LLM=1
+DETECTOR_MODEL_URL=https://direct-link-to-trained-detector.pt
+LLM_MODEL_URL=https://direct-link-to-model.gguf
 ```
 
-Leave `INSTALL_LLM=0` until a `.gguf` model is mounted or baked into the image.
+Set `LENTA_DETECTOR_MODEL_PATH=/app/models/detector.pt` when `DETECTOR_MODEL_URL` is used. Leave `INSTALL_LLM=0` until a `.gguf` model is mounted or baked into the image.
 
 If the free instance cannot handle PaddleOCR memory usage:
 
@@ -43,7 +45,7 @@ For local GGUF LLM refinement, install `backend/requirements-llm.txt`, mount or 
 
 ```env
 LENTA_USE_LLM_REFINER=1
-LENTA_LLM_MODEL_PATH=/app/models/qwen2.5-3b-instruct-q4_k_m.gguf
+LENTA_LLM_MODEL_PATH=/app/models/llm.gguf
 ```
 
 Keep `LENTA_USE_LLM_REFINER=0` until the model file is really present. Otherwise the backend will safely skip LLM refinement.

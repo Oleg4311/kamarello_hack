@@ -8,7 +8,20 @@ UPLOAD_DIR = STORAGE_DIR / 'uploads'
 REPORT_DIR = STORAGE_DIR / 'reports'
 SAMPLE_DATA_DIR = Path(os.getenv('LENTA_SAMPLE_DATA_DIR', BASE_DIR / 'sample_data')).resolve()
 DETECTOR_DIR = Path(os.getenv('LENTA_DETECTOR_DIR', PROJECT_ROOT / 'price_tag_detector')).resolve()
-DETECTOR_MODEL_PATH = Path(os.getenv('LENTA_DETECTOR_MODEL_PATH', DETECTOR_DIR / 'models' / 'yolov8n.pt')).resolve()
+
+
+def _default_detector_model_path() -> Path:
+    candidates = [
+        BASE_DIR / 'models' / 'detector.pt',
+        DETECTOR_DIR / 'runs' / 'train' / 'yolo11' / 'weights' / 'best.pt',
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+DETECTOR_MODEL_PATH = Path(os.getenv('LENTA_DETECTOR_MODEL_PATH', _default_detector_model_path())).resolve()
 DETECTOR_ENABLED = os.getenv('LENTA_USE_CV_DETECTOR', '1').lower() not in {'0', 'false', 'no'}
 DETECTOR_FORCE_CPU = os.getenv('LENTA_DETECTOR_CPU', '1').lower() not in {'0', 'false', 'no'}
 DETECTOR_CONF = float(os.getenv('LENTA_DETECTOR_CONF', '0.35'))

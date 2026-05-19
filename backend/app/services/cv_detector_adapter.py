@@ -35,11 +35,11 @@ def _load_processor_class():
 
 def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFrame:
     rows = []
-    for index, record in enumerate(records[:MAX_CROPS_PER_VIDEO]):
-        x = int(record.get('x', 0) or 0)
-        y = int(record.get('y', 0) or 0)
-        w = int(record.get('w', 0) or 0)
-        h = int(record.get('h', 0) or 0)
+    for record in records[:MAX_CROPS_PER_VIDEO]:
+        x = int(record.get('x_min', 0) or 0)
+        y = int(record.get('y_min', 0) or 0)
+        x_max = int(record.get('x_max', 0) or 0)
+        y_max = int(record.get('y_max', 0) or 0)
         crop_name = str(record.get('crop_file', '') or '')
         crop_path = REPORT_DIR / f'detector_{video_path.stem}' / 'crops' / crop_name
 
@@ -61,7 +61,9 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
             f"ocr_lines={ocr_lines_count}; "
             f"llm={llm_status}; "
             f"crop={crop_name}; "
-            f"track_id={record.get('tracker_id', '')}; "
+            f"track_id={record.get('track_id', '')}; "
+            f"confidence={record.get('confidence', '')}; "
+            f"quality={record.get('quality_score', '')}; "
             f"sharpness={record.get('sharpness', '')}"
         )
 
@@ -81,11 +83,11 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
             ).strip('; '),
             'color': parsed.get('color', ''),
             'special_symbols': parsed.get('special_symbols', ''),
-            'frame_timestamp': int(record.get('timestamp_ms', 0) or 0),
+            'frame_timestamp': int(record.get('frame_timestamp_ms', 0) or 0),
             'x_min': x,
             'y_min': y,
-            'x_max': x + w,
-            'y_max': y + h,
+            'x_max': x_max,
+            'y_max': y_max,
             'qr_code_barcode': codes.get('qr') or codes.get('barcode') or parsed.get('barcode', ''),
             'price1_qr': '',
             'price2_qr': '',
@@ -112,7 +114,14 @@ def try_analyze_with_cv_detector(
         progress_callback(5)
 
     output_dir = REPORT_DIR / f'detector_{video_path.stem}'
-    model_path = str(DETECTOR_MODEL_PATH) if DETECTOR_MODEL_PATH.exists() else 'yolov8n.pt'
+    if DETECTOR_MODEL_PATH.exists():
+        model_path = str(DETECTOR_MODEL_PATH)
+    else:
+        raise FileNotFoundError(
+            f"Detector model not found: {DETECTOR_MODEL_PATH}. "
+            "Set LENTA_DETECTOR_MODEL_PATH to a trained price-tag model "
+            "or mount/download it into /app/models/detector.pt."
+        )
     processor_cls = _load_processor_class()
     processor = processor_cls(
         model_path=model_path,

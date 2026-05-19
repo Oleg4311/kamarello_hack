@@ -11,7 +11,17 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.config import MAX_UPLOAD_MB, REPORT_DIR, SAMPLE_DATA_DIR, UPLOAD_DIR
+from app.config import (
+    DETECTOR_ENABLED,
+    DETECTOR_MODEL_PATH,
+    LLM_MODEL_PATH,
+    LLM_REFINER_ENABLED,
+    MAX_UPLOAD_MB,
+    OCR_ENABLED,
+    REPORT_DIR,
+    SAMPLE_DATA_DIR,
+    UPLOAD_DIR,
+)
 from app.schemas import JobCreateResponse, JobHistoryResponse, JobStatusResponse
 from app.services.mock_model import analyze_video
 from app.storage_service import load_jobs, save_jobs
@@ -134,6 +144,19 @@ def root():
 @app.get("/api/health")
 def api_health():
     return {"status": "ok", "service": "kamarello-backend"}
+
+
+@app.get("/api/runtime")
+def api_runtime():
+    return {
+        "status": "ok",
+        "service": "kamarello-backend",
+        "detector_enabled": DETECTOR_ENABLED,
+        "detector_model_exists": DETECTOR_MODEL_PATH.exists(),
+        "ocr_enabled": OCR_ENABLED,
+        "llm_refiner_enabled": LLM_REFINER_ENABLED,
+        "llm_model_exists": bool(LLM_MODEL_PATH) and Path(LLM_MODEL_PATH).exists(),
+    }
 
 
 @app.get("/health")
