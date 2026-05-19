@@ -40,24 +40,8 @@ def preprocess_variants(image: np.ndarray) -> dict[str, np.ndarray]:
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     norm = clahe.apply(gray)
 
-    den = cv2.fastNlMeansDenoising(norm, None, 12, 7, 21)
-
-    sharp_kernel = np.array(
-        [
-            [0, -1, 0],
-            [-1, 5, -1],
-            [0, -1, 0],
-        ]
-    )
-    sharp = cv2.filter2D(den, -1, sharp_kernel)
-
-    # ВАЖНО:
-    # adaptive_inv убран. На этих кропах он часто превращает QR/блики/шум
-    # в "текст", из-за чего OCR начинает выдавать кашу.
     return {
-        "gray_x3": upscale(gray, 3.0),
-        "normalized_x3": upscale(norm, 3.0),
-        "sharp_x3": upscale(sharp, 3.0),
+        "normalized_x2": upscale(norm, 2.0),
     }
 
 

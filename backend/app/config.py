@@ -59,7 +59,7 @@ OCR_LANG = os.getenv("LENTA_OCR_LANG", "ru")
 OCR_ENGINE = os.getenv("LENTA_OCR_ENGINE", "auto").lower()
 
 # Оставляем включённым: для повернутых ценников это полезно.
-OCR_TRY_ROTATIONS = _env_bool("LENTA_OCR_TRY_ROTATIONS", "1")
+OCR_TRY_ROTATIONS = _env_bool("LENTA_OCR_TRY_ROTATIONS", "0")
 
 # По умолчанию выключено. LLM не должен "додумывать" из OCR-мусора.
 LLM_REFINER_ENABLED = _env_bool("LENTA_USE_LLM_REFINER", "0")
@@ -68,7 +68,7 @@ LLM_MODEL_PATH = os.getenv("LENTA_LLM_MODEL_PATH", "")
 WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")
 
 # Было 300 — слишком много слабых кропов шло в OCR.
-MAX_CROPS_PER_VIDEO = int(os.getenv("LENTA_MAX_CROPS_PER_VIDEO", "120"))
+MAX_CROPS_PER_VIDEO = int(os.getenv("LENTA_MAX_CROPS_PER_VIDEO", "25"))
 
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "250"))
 

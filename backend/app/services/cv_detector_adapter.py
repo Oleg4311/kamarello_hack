@@ -131,6 +131,8 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
     rows: list[dict] = []
     rejected_rows: list[dict] = []
 
+    records = sorted(records, key=lambda item: float(item.get("quality_score", 0) or 0), reverse=True)
+
     for record in records[:MAX_CROPS_PER_VIDEO]:
         crop_name = str(record.get("crop_file", "") or "")
         crop_path = REPORT_DIR / f"detector_{video_path.stem}" / "crops" / crop_name
