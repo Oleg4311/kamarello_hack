@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable
+import re
 
 import pandas as pd
 
@@ -27,6 +28,41 @@ REQUIRED_COLUMNS = [
     'qr_code_barcode','price1_qr','price2_qr','price3_qr','price4_qr','wholesale_level_1_count','wholesale_level_1_price',
     'wholesale_level_2_count','wholesale_level_2_price','action_price_qr','action_code_qr'
 ]
+
+PRICE_TAG_KEYWORDS = (
+    "цена", "карт", "руб", "скид", "без карт", "с карт", "по карте",
+    "штрих", "акци", "выгода", "товар",
+)
+PRICE_LIKE_RE = re.compile(r"(?<!\d)\d{2,4}\s*[,.]\s*\d{2}(?!\d)|(?<!\d)\d{2,4}\s+\d{2}(?!\d)")
+DISCOUNT_LIKE_RE = re.compile(r"-\s?\d{1,2}\s?%")
+BARCODE_LIKE_RE = re.compile(r"(?<!\d)\d{8,14}(?!\d)")
+
+
+def _ocr_text(ocr_result: dict) -> str:
+    chunks: list[str] = []
+    chunks.extend(str(x) for x in ocr_result.get("merged_rows", []) if str(x).strip())
+    chunks.extend(str(x.get("text", "")) for x in ocr_result.get("raw_lines", []) if str(x.get("text", "")).strip())
+    plain = str(ocr_result.get("plain_text", "") or "")
+    if plain:
+        chunks.append(plain)
+    return "\n".join(chunks)
+
+
+def _has_price_tag_evidence(ocr_result: dict, parsed: dict, codes: dict) -> bool:
+    text = _ocr_text(ocr_result).lower()
+    if not text.strip():
+        return False
+    if codes.get("qr") or codes.get("barcode") or parsed.get("barcode"):
+        return True
+    if parsed.get("discount_amount") or DISCOUNT_LIKE_RE.search(text):
+        return True
+    if any(marker in text for marker in PRICE_TAG_KEYWORDS):
+        return True
+    if parsed.get("price_default") or parsed.get("price_card"):
+        return True
+    if parsed.get("price_discount") and PRICE_LIKE_RE.search(text):
+        return True
+    return False
 
 
 def _load_processor_class():
@@ -57,6 +93,8 @@ def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFr
         codes = read_codes_from_image(crop_path) if crop_path.exists() else {"qr": "", "barcode": ""}
         if codes.get("barcode") and not parsed.get("barcode"):
             parsed["barcode"] = codes["barcode"]
+        if not _has_price_tag_evidence(ocr_result, parsed, codes):
+            continue
         processing_meta = (
             f"pipeline=yolo_ocr_rules; "
             f"ocr_lines={ocr_lines_count}; "
