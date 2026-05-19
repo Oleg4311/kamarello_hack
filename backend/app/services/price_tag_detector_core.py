@@ -6,6 +6,7 @@ selects the sharpest frame per track, saves crop + CSV.
 
 import cv2
 import csv
+import os
 import time
 import uuid
 import logging
@@ -88,6 +89,27 @@ def quality_score(
     aspect = 1.0 if 0.8 <= ratio <= 4.0 else (ratio / 0.8 if ratio < 0.8 else 4.0 / ratio)
     return 0.40 * sharp + 0.30 * min(float(confidence), 1.0) + 0.20 * area + 0.10 * aspect
 
+
+def expand_bbox(
+    x_min: int,
+    y_min: int,
+    x_max: int,
+    y_max: int,
+    frame_width: int,
+    frame_height: int,
+    padding: float,
+) -> Tuple[int, int, int, int]:
+    width = max(x_max - x_min, 1)
+    height = max(y_max - y_min, 1)
+    pad_x = int(round(width * padding))
+    pad_y = int(round(height * padding))
+    return (
+        max(0, x_min - pad_x),
+        max(0, y_min - pad_y),
+        min(frame_width, x_max + pad_x),
+        min(frame_height, y_max + pad_y),
+    )
+
 # ──────────────────────────────────────────────────────────────────────────────
 # IoU helper for simple tracker fallback
 # ──────────────────────────────────────────────────────────────────────────────
@@ -115,6 +137,7 @@ class PriceTagProcessor:
         max_missed_frames: int = 30,
         use_gpu: bool = True,
         min_crop_px: int = 20,
+        crop_padding: float | None = None,
     ):
         self.output_dir = Path(output_dir)
         self.crops_dir = self.output_dir / "crops"
@@ -124,6 +147,11 @@ class PriceTagProcessor:
         self.iou_threshold = iou_threshold
         self.max_missed_frames = max_missed_frames
         self.min_crop_px = min_crop_px
+        self.crop_padding = (
+            float(os.getenv("LENTA_DETECTOR_CROP_PADDING", "0.45"))
+            if crop_padding is None
+            else float(crop_padding)
+        )
 
         device = "0" if use_gpu else "cpu"
         logging.info(f"Loading model: {model_path}  device={device}")
@@ -175,15 +203,25 @@ class PriceTagProcessor:
                     x_max = min(frame_width, int(x2))
                     y_max = min(frame_height, int(y2))
 
-                    crop = frame_bgr[y_min:y_max, x_min:x_max]
+                    crop_x_min, crop_y_min, crop_x_max, crop_y_max = expand_bbox(
+                        x_min,
+                        y_min,
+                        x_max,
+                        y_max,
+                        frame_width,
+                        frame_height,
+                        self.crop_padding,
+                    )
+
+                    crop = frame_bgr[crop_y_min:crop_y_max, crop_x_min:crop_x_max]
                     if crop.shape[0] < self.min_crop_px or crop.shape[1] < self.min_crop_px:
                         continue
 
                     sharpness = sharpness_score(crop)
-                    quality = quality_score(crop, confidence, x_min, y_min, x_max, y_max, frame_width, frame_height)
+                    quality = quality_score(crop, confidence, crop_x_min, crop_y_min, crop_x_max, crop_y_max, frame_width, frame_height)
                     snap = FrameSnapshot(
                         frame_timestamp_ms=frame_timestamp_ms,
-                        bbox=(x_min, y_min, x_max, y_max),
+                        bbox=(crop_x_min, crop_y_min, crop_x_max, crop_y_max),
                         confidence=float(confidence),
                         sharpness=sharpness,
                         quality_score=quality,

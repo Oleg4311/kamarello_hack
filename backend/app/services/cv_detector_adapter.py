@@ -7,6 +7,7 @@ import pandas as pd
 
 from app.config import (
     DETECTOR_CONF,
+    DETECTOR_CROP_PADDING,
     DETECTOR_ENABLED,
     DETECTOR_FORCE_CPU,
     DETECTOR_IOU,
@@ -128,6 +129,7 @@ def try_analyze_with_cv_detector(
         output_dir=str(output_dir),
         conf_threshold=DETECTOR_CONF,
         iou_threshold=DETECTOR_IOU,
+        crop_padding=DETECTOR_CROP_PADDING,
         use_gpu=not DETECTOR_FORCE_CPU,
     )
 

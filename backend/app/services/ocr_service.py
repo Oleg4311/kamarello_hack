@@ -103,15 +103,13 @@ def _get_ocr_engine() -> Any | None:
         try:
             from paddleocr import PaddleOCR
 
-            # PaddleOCR 3.x can leave PaddleX partially initialized if unsupported
-            # keyword arguments are passed. Use the smallest stable constructor first.
-            _ocr_engine = PaddleOCR(lang=OCR_LANG)
+            _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG, show_log=False)
             _ocr_backend = "paddle"
         except TypeError:
             try:
                 from paddleocr import PaddleOCR
 
-                _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG)
+                _ocr_engine = PaddleOCR(lang=OCR_LANG)
                 _ocr_backend = "paddle"
             except Exception as exc:
                 logger.warning("PaddleOCR unavailable: %s", exc)
