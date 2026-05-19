@@ -7,3 +7,4 @@ numpy==1.26.4
 lapx>=0.5.2
 paddleocr
 paddlepaddle
+langchain-text-splitters
