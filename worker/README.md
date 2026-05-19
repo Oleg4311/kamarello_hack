@@ -11,6 +11,7 @@ POLL_INTERVAL_SECONDS=5
 LENTA_DETECTOR_MODEL_PATH=/path/to/best.pt
 LENTA_USE_CV_DETECTOR=1
 LENTA_USE_OCR=1
+LENTA_OCR_ENGINE=auto
 LENTA_USE_LLM_REFINER=0
 LENTA_MAX_CROPS_PER_VIDEO=80
 ```
@@ -21,6 +22,8 @@ LENTA_MAX_CROPS_PER_VIDEO=80
 pip install -r worker/requirements.txt
 python worker/worker.py
 ```
+
+`LENTA_OCR_ENGINE=auto` uses PaddleOCR first. If PaddleOCR fails at runtime, the worker falls back to EasyOCR instead of returning empty OCR rows.
 
 ## Flow
 

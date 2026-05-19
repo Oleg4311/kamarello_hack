@@ -28,6 +28,7 @@ DETECTOR_CONF = float(os.getenv('LENTA_DETECTOR_CONF', '0.35'))
 DETECTOR_IOU = float(os.getenv('LENTA_DETECTOR_IOU', '0.45'))
 OCR_ENABLED = os.getenv('LENTA_USE_OCR', '1').lower() not in {'0', 'false', 'no'}
 OCR_LANG = os.getenv('LENTA_OCR_LANG', 'ru')
+OCR_ENGINE = os.getenv('LENTA_OCR_ENGINE', 'auto').lower()
 LLM_REFINER_ENABLED = os.getenv('LENTA_USE_LLM_REFINER', '0').lower() not in {'0', 'false', 'no'}
 LLM_MODEL_PATH = os.getenv('LENTA_LLM_MODEL_PATH', '')
 WORKER_TOKEN = os.getenv('WORKER_TOKEN', '')
