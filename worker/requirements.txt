@@ -5,6 +5,6 @@ ultralytics>=8.3.0
 opencv-python-headless==4.9.0.80
 numpy==1.26.4
 lapx>=0.5.2
-paddleocr
-paddlepaddle
-langchain-text-splitters
+paddlepaddle==2.6.2
+paddleocr==2.7.3
+easyocr==1.7.2

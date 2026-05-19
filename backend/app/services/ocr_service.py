@@ -10,11 +10,13 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from app.config import OCR_ENABLED, OCR_LANG
+from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG
 
 logger = logging.getLogger(__name__)
 _ocr_engine: Any | None = None
+_ocr_backend = ""
 _ocr_init_failed = False
+_paddle_runtime_failed = False
 _ocr_lock = Lock()
 
 
@@ -79,9 +81,10 @@ def _empty_result() -> dict[str, Any]:
 
 
 def _get_ocr_engine() -> Any | None:
-    global _ocr_engine, _ocr_init_failed
+    global _ocr_engine, _ocr_backend, _ocr_init_failed
     if not OCR_ENABLED:
         return None
+    requested_backend = OCR_ENGINE if OCR_ENGINE in {"easyocr", "paddle", "auto"} else "easyocr"
     if _ocr_init_failed:
         return None
     if _ocr_engine is not None:
@@ -91,26 +94,68 @@ def _get_ocr_engine() -> Any | None:
             return None
         if _ocr_engine is not None:
             return _ocr_engine
+        if requested_backend == "easyocr":
+            _ocr_engine = _create_easyocr_engine()
+            _ocr_backend = "easyocr" if _ocr_engine is not None else ""
+            if _ocr_engine is None:
+                _ocr_init_failed = True
+            return _ocr_engine
         try:
             from paddleocr import PaddleOCR
 
             # PaddleOCR 3.x can leave PaddleX partially initialized if unsupported
             # keyword arguments are passed. Use the smallest stable constructor first.
             _ocr_engine = PaddleOCR(lang=OCR_LANG)
+            _ocr_backend = "paddle"
         except TypeError:
             try:
                 from paddleocr import PaddleOCR
 
                 _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG)
+                _ocr_backend = "paddle"
             except Exception as exc:
-                _ocr_init_failed = True
                 logger.warning("PaddleOCR unavailable: %s", exc)
-                return None
+                if requested_backend == "auto":
+                    _ocr_engine = _create_easyocr_engine()
+                    _ocr_backend = "easyocr" if _ocr_engine is not None else ""
         except Exception as exc:
-            _ocr_init_failed = True
             logger.warning("PaddleOCR unavailable: %s", exc)
+            if requested_backend == "auto":
+                _ocr_engine = _create_easyocr_engine()
+                _ocr_backend = "easyocr" if _ocr_engine is not None else ""
+        if _ocr_engine is None:
+            _ocr_init_failed = True
             return None
     return _ocr_engine
+
+
+def _create_easyocr_engine() -> Any | None:
+    try:
+        import easyocr
+
+        languages = ["ru", "en"] if OCR_LANG.startswith("ru") else [OCR_LANG, "en"]
+        return easyocr.Reader(languages, gpu=False, verbose=False)
+    except Exception as exc:
+        logger.warning("EasyOCR unavailable: %s", exc)
+        return None
+
+
+def _switch_to_easyocr() -> Any | None:
+    global _ocr_engine, _ocr_backend, _ocr_init_failed, _paddle_runtime_failed
+    with _ocr_lock:
+        _paddle_runtime_failed = True
+        if _ocr_backend == "easyocr" and _ocr_engine is not None:
+            return _ocr_engine
+        engine = _create_easyocr_engine()
+        if engine is None:
+            _ocr_engine = None
+            _ocr_backend = ""
+            _ocr_init_failed = True
+            return None
+        _ocr_engine = engine
+        _ocr_backend = "easyocr"
+        _ocr_init_failed = False
+        return _ocr_engine
 
 
 def _coerce_image(image_or_path: np.ndarray | str | Path) -> np.ndarray | None:
@@ -126,14 +171,33 @@ def extract_text_from_image(img: np.ndarray) -> list[dict[str, Any]]:
         return []
 
     try:
-        result = engine.predict(img) if hasattr(engine, "predict") else engine.ocr(img, cls=True)
+        if _ocr_backend == "easyocr":
+            rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if len(img.shape) == 3 else img
+            result = engine.readtext(rgb, detail=1, paragraph=False)
+        else:
+            result = engine.predict(img) if hasattr(engine, "predict") else engine.ocr(img, cls=True)
     except Exception as exc:
-        logger.warning("OCR failed on image variant: %s", exc)
-        return []
+        if _ocr_backend == "paddle" and not _paddle_runtime_failed:
+            logger.warning("PaddleOCR runtime failed, switching to EasyOCR: %s", exc)
+            engine = _switch_to_easyocr()
+            if engine is None:
+                return []
+            try:
+                rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if len(img.shape) == 3 else img
+                result = engine.readtext(rgb, detail=1, paragraph=False)
+            except Exception as easy_exc:
+                logger.warning("EasyOCR failed on image variant: %s", easy_exc)
+                return []
+        else:
+            logger.warning("OCR failed on image variant: %s", exc)
+            return []
 
     lines: list[dict[str, Any]] = []
     for res in result or []:
-        if hasattr(res, "rec_texts") and hasattr(res, "rec_scores"):
+        if _ocr_backend == "easyocr" and isinstance(res, (list, tuple)) and len(res) >= 3:
+            box, text, score = res[:3]
+            lines.append({"text": str(text).strip(), "score": float(score), "boxes": _box_to_xyxy(box)})
+        elif hasattr(res, "rec_texts") and hasattr(res, "rec_scores"):
             boxes = getattr(res, "rec_boxes", []) or getattr(res, "dt_polys", [])
             for txt, score, box in zip(res.rec_texts, res.rec_scores, boxes):
                 lines.append({"text": str(txt).strip(), "score": float(score), "boxes": _box_to_xyxy(box)})
