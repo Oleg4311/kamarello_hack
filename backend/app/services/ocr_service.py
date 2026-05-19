@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -10,7 +11,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG
+from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG, OCR_TRY_ROTATIONS
 
 logger = logging.getLogger(__name__)
 _ocr_engine: Any | None = None
@@ -42,10 +43,20 @@ def preprocess_variants(image: np.ndarray) -> dict[str, np.ndarray]:
     return {
         "gray_x2": upscale(gray),
         "sharp_x2": upscale(sharp),
-        "adaptive_inv_x2": upscale(adap_inv),
         "normalized_x2": upscale(norm),
-        "denoised_x2": upscale(den),
+        "adaptive_inv_x2": upscale(adap_inv),
     }
+
+
+def orientation_variants(image: np.ndarray) -> dict[str, np.ndarray]:
+    variants = {"r0": image}
+    if OCR_TRY_ROTATIONS:
+        variants.update({
+            "r90cw": cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE),
+            "r90ccw": cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE),
+            "r180": cv2.rotate(image, cv2.ROTATE_180),
+        })
+    return variants
 
 
 def _rotate(image: np.ndarray, angle: float, background: tuple[int, int, int]) -> np.ndarray:
@@ -229,10 +240,11 @@ def run_multi_variant_ocr(image: np.ndarray | str | Path) -> dict[str, list[dict
         return {}
     source = deskew_image(source)
     results = {}
-    for name, variant in preprocess_variants(source).items():
-        if len(variant.shape) == 2:
-            variant = cv2.cvtColor(variant, cv2.COLOR_GRAY2BGR)
-        results[name] = extract_text_from_image(variant)
+    for orientation, oriented in orientation_variants(source).items():
+        for name, variant in preprocess_variants(oriented).items():
+            if len(variant.shape) == 2:
+                variant = cv2.cvtColor(variant, cv2.COLOR_GRAY2BGR)
+            results[f"{orientation}_{name}"] = extract_text_from_image(variant)
     return results
 
 
@@ -283,7 +295,52 @@ def merge_text_by_rows(
     return pd.DataFrame(combined).set_index("y_position") if combined else pd.DataFrame()
 
 
+def _orientation_name(variant_name: str) -> str:
+    return variant_name.split("_", 1)[0] if "_" in variant_name else "r0"
+
+
+def _line_score(text: str) -> float:
+    lower = text.lower()
+    letters = len(re.findall(r"[a-zа-яё]", lower))
+    digits = len(re.findall(r"\d", lower))
+    score = min(letters, 12) * 0.4 + min(digits, 8) * 0.6
+    if re.search(r"\d{2,4}\s*[,.]?\s*\d{2}", lower):
+        score += 4
+    if re.search(r"-\s?\d{1,2}\s?%", lower):
+        score += 5
+    if re.search(r"\d{8,14}", lower):
+        score += 5
+    if any(marker in lower for marker in ("цена", "карт", "руб", "скид", "без карт", "с карт")):
+        score += 3
+    if len(text.strip()) < 3:
+        score -= 2
+    return score
+
+
+def _select_best_orientation(results: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for variant, lines in results.items():
+        grouped.setdefault(_orientation_name(variant), {})[variant] = lines
+    if len(grouped) <= 1:
+        return results
+
+    def group_score(group: dict[str, list[dict[str, Any]]]) -> float:
+        texts = []
+        for lines in group.values():
+            for line in lines:
+                text = str(line.get("text", "")).strip()
+                if text:
+                    texts.append(text)
+        if not texts:
+            return -1
+        return sum(_line_score(text) for text in texts) + min(len(texts), 20) * 0.5
+
+    best_name, best_group = max(grouped.items(), key=lambda item: group_score(item[1]))
+    return {f"{best_name}:{variant}": lines for variant, lines in best_group.items()}
+
+
 def ocr_result_to_payload(results: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    results = _select_best_orientation(results)
     raw_lines = []
     seen = set()
     for variant, lines in results.items():
