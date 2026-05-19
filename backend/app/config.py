@@ -26,6 +26,7 @@ DETECTOR_ENABLED = os.getenv('LENTA_USE_CV_DETECTOR', '1').lower() not in {'0', 
 DETECTOR_FORCE_CPU = os.getenv('LENTA_DETECTOR_CPU', '1').lower() not in {'0', 'false', 'no'}
 DETECTOR_CONF = float(os.getenv('LENTA_DETECTOR_CONF', '0.35'))
 DETECTOR_IOU = float(os.getenv('LENTA_DETECTOR_IOU', '0.45'))
+DETECTOR_CROP_PADDING = float(os.getenv('LENTA_DETECTOR_CROP_PADDING', '0.45'))
 OCR_ENABLED = os.getenv('LENTA_USE_OCR', '1').lower() not in {'0', 'false', 'no'}
 OCR_LANG = os.getenv('LENTA_OCR_LANG', 'ru')
 OCR_ENGINE = os.getenv('LENTA_OCR_ENGINE', 'auto').lower()

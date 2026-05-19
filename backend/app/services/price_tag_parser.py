@@ -44,6 +44,11 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _looks_like_text_line(line: str) -> bool:
+    letters = re.findall(r"[A-Za-zА-Яа-яЁё]", line)
+    return len(line) >= 5 and len(letters) >= 3
+
+
 def _price_candidates(line: str) -> list[str]:
     prices = []
     for rub, kop in PRICE_RE.findall(line):
@@ -142,6 +147,8 @@ def parse_price_tag_ocr(ocr_result: dict[str, Any], crop_path: Path | None = Non
         if BARCODE_RE.search(line) or DISCOUNT_RE.search(line) or _price_candidates(line):
             continue
         if any(marker in lower for marker in stop_markers):
+            continue
+        if not _looks_like_text_line(line):
             continue
         top_lines.append(line)
     result["product_name"] = " ".join(top_lines[:4])
