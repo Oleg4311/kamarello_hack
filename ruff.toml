@@ -1,0 +1,11 @@
+target-version = "py310"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "B008"]
+
+[lint.per-file-ignores]
+# Скрипты обучения команды оставлены как есть. F821 в train.py - настоящий дефект
+# ветки DETR (см. раздел "Ограничения" в README).
+"price_tag_detector/*.py" = ["E", "F", "W", "B"]
