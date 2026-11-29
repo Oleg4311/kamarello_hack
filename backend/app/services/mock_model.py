@@ -5,7 +5,6 @@ from pathlib import Path
 import pandas as pd
 
 from app.config import DETECTOR_ENABLED
-from app.services.cv_detector_adapter import try_analyze_with_cv_detector
 
 REQUIRED_COLUMNS = [
     'filename','product_name','price_default','price_card','price_discount','barcode','discount_amount','id_sku',
@@ -50,19 +49,20 @@ def _find_sample_for_video(video_name: str, sample_dir: Path) -> Path | None:
     return random.choice(all_csv) if all_csv else None
 
 def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) -> pd.DataFrame:
-    try:
+    """Единая точка входа worker'а.
+
+    Настоящее распознавание выполняется только при LENTA_USE_CV_DETECTOR=1 (по умолчанию).
+    При LENTA_USE_CV_DETECTOR=0 видео НЕ анализируется: возвращается либо готовый CSV
+    из sample_dir (mode=sample-csv-adapter), либо случайные строки (generated-mock-adapter).
+    """
+    if DETECTOR_ENABLED:
+        # Импорт здесь, чтобы демо-режим не требовал OpenCV и ML-зависимостей.
+        from app.services.cv_detector_adapter import try_analyze_with_cv_detector
+
         detected = try_analyze_with_cv_detector(video_path, progress_callback)
         if detected is not None and not detected.empty:
             detected.attrs['mode'] = 'cv-detector-yolo11-tracking'
             return detected
-    except Exception as exc:
-        if DETECTOR_ENABLED:
-            raise
-        if progress_callback:
-            progress_callback(8)
-        print(f'CV detector unavailable, falling back to sample/mock adapter: {exc}')
-
-    if DETECTOR_ENABLED:
         raise RuntimeError('YOLO11 detector finished without price-tag records')
 
     # Fallback for demo and for environments without local CV dependencies/model weights.
