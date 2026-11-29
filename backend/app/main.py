@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -9,9 +11,11 @@ import pandas as pd
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from pydantic import BaseModel, Field
 
 from app.config import (
+    CORS_ORIGINS,
     DETECTOR_ENABLED,
     DETECTOR_MODEL_PATH,
     LLM_MODEL_PATH,
@@ -34,6 +38,10 @@ app.add_middleware(
         "https://kamarello-hack-git-main-olegs-projects-4acc0c1b.vercel.app",
         "http://localhost:5173",
         "http://localhost:3000",
+        # dev-сервер Vite и docker compose из этого репозитория
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+        *CORS_ORIGINS,
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -42,6 +50,10 @@ app.add_middleware(
 
 JOBS: Dict[str, Dict[str, Any]] = load_jobs()
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+# Эндпоинты выполняются в пуле потоков: все изменения JOBS идут под этой блокировкой.
+JOBS_LOCK = threading.RLock()
+# Запас под префикс "<uuid>_" в пределах 255 байт на имя файла.
+MAX_FILENAME_BYTES = 180
 
 
 class WorkerProgressRequest(BaseModel):
@@ -63,7 +75,30 @@ def _now_iso() -> str:
 
 
 def _persist() -> None:
-    save_jobs(JOBS)
+    with JOBS_LOCK:
+        save_jobs(JOBS)
+
+
+def _safe_filename(filename: str) -> str:
+    """Имя без каталогов и запрещённых символов, не длиннее лимита файловой системы."""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name)
+    suffix = Path(name).suffix
+    stem = name[: len(name) - len(suffix)]
+    limit = MAX_FILENAME_BYTES - len(suffix.encode("utf-8"))
+    stem = stem.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+    return f"{stem}{suffix}"
+
+
+def _excel_safe(value: Any) -> Any:
+    return ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
+
+
+def _report_response(job_id: str, key: str, extension: str, media_type: str) -> FileResponse:
+    job = JOBS.get(job_id)
+    if not job or job.get("status") != "done" or not Path(job.get(key, "")).is_file():
+        raise HTTPException(status_code=404, detail="Report is not ready")
+    return FileResponse(job[key], filename=f"lenta_price_tags_{job_id}.{extension}", media_type=media_type)
 
 
 def _require_worker(token: str | None) -> None:
@@ -83,8 +118,13 @@ def save_report_for_job(job_id: str, rows: list[dict[str, Any]], metrics: dict[s
 
     df.to_csv(csv_path, index=False, encoding="utf-8-sig")
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="price_tags")
+        df.apply(lambda column: column.map(_excel_safe)).to_excel(writer, index=False, sheet_name="price_tags")
         ws = writer.book["price_tags"]
+        # Распознанный текст, начинающийся с "=", остаётся текстом, а не формулой.
+        for sheet_row in ws.iter_rows():
+            for cell in sheet_row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
         ws.freeze_panes = "A2"
         for cell in ws[1]:
             cell.font = cell.font.copy(bold=True)
@@ -93,20 +133,21 @@ def save_report_for_job(job_id: str, rows: list[dict[str, Any]], metrics: dict[s
             max_len = max(len(str(c.value)) if c.value is not None else 0 for c in column[:60])
             ws.column_dimensions[letter].width = min(max(max_len + 2, 12), 42)
 
-    job.update(
-        {
-            "status": "done",
-            "progress": 100,
-            "rows_count": len(df),
-            "csv_path": str(csv_path),
-            "xlsx_path": str(xlsx_path),
-            "preview_rows": preview_df.to_dict(orient="records"),
-            "metrics": metrics,
-            "updated_at": _now_iso(),
-            "finished_at": _now_iso(),
-        }
-    )
-    _persist()
+    with JOBS_LOCK:
+        job.update(
+            {
+                "status": "done",
+                "progress": 100,
+                "rows_count": len(df),
+                "csv_path": str(csv_path),
+                "xlsx_path": str(xlsx_path),
+                "preview_rows": preview_df.to_dict(orient="records"),
+                "metrics": metrics,
+                "updated_at": _now_iso(),
+                "finished_at": _now_iso(),
+            }
+        )
+        _persist()
 
 
 @app.get("/")
@@ -147,7 +188,7 @@ async def create_job(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Upload a video file: mp4, mov, avi, mkv or webm")
 
     job_id = str(uuid.uuid4())
-    safe_name = Path(file.filename or f"video{suffix}").name
+    safe_name = _safe_filename(file.filename or f"video{suffix}")
     upload_path = UPLOAD_DIR / f"{job_id}_{safe_name}"
     written = 0
 
@@ -162,26 +203,29 @@ async def create_job(file: UploadFile = File(...)):
                 raise HTTPException(status_code=413, detail=f"File too large. Limit: {MAX_UPLOAD_MB} MB")
             buffer.write(chunk)
 
-    JOBS[job_id] = {
-        "job_id": job_id,
-        "status": "queued",
-        "progress": 0,
-        "filename": safe_name,
-        "upload_path": str(upload_path),
-        "rows_count": 0,
-        "metrics": {},
-        "preview_rows": [],
-        "worker_message": "",
-        "created_at": _now_iso(),
-        "updated_at": _now_iso(),
-    }
-    _persist()
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "filename": safe_name,
+            "upload_path": str(upload_path),
+            "rows_count": 0,
+            "metrics": {},
+            "preview_rows": [],
+            "worker_message": "",
+            "created_at": _now_iso(),
+            "updated_at": _now_iso(),
+        }
+        _persist()
     return JobCreateResponse(job_id=job_id, status="queued", message="Video accepted, waiting for worker")
 
 
 @app.get("/api/history", response_model=list[JobHistoryResponse])
 def get_history():
-    jobs = sorted(JOBS.values(), key=lambda item: item.get("created_at", ""), reverse=True)
+    with JOBS_LOCK:
+        snapshot = list(JOBS.values())
+    jobs = sorted(snapshot, key=lambda item: item.get("created_at", ""), reverse=True)
     result = []
     for job in jobs:
         job_id = job["job_id"]
@@ -227,40 +271,37 @@ def get_job(job_id: str):
 
 @app.get("/api/jobs/{job_id}/download.csv")
 def download_csv(job_id: str):
-    job = JOBS.get(job_id)
-    if not job or job.get("status") != "done":
-        raise HTTPException(status_code=404, detail="Report is not ready")
-    return FileResponse(job["csv_path"], filename=f"lenta_price_tags_{job_id}.csv", media_type="text/csv")
+    return _report_response(job_id, "csv_path", "csv", "text/csv")
 
 
 @app.get("/api/jobs/{job_id}/download.xlsx")
 def download_xlsx(job_id: str):
-    job = JOBS.get(job_id)
-    if not job or job.get("status") != "done":
-        raise HTTPException(status_code=404, detail="Report is not ready")
-    return FileResponse(
-        job["xlsx_path"],
-        filename=f"lenta_price_tags_{job_id}.xlsx",
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    return _report_response(
+        job_id,
+        "xlsx_path",
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 
 @app.get("/api/worker/jobs/next")
 def worker_next_job(x_worker_token: str | None = Header(default=None)):
     _require_worker(x_worker_token)
-    queued = sorted(
-        (job for job in JOBS.values() if job.get("status") == "queued"),
-        key=lambda item: item.get("created_at", ""),
-    )
-    if not queued:
-        return {"job": None}
+    # Выбор и захват задачи атомарны, чтобы два worker'а не получили одно видео.
+    with JOBS_LOCK:
+        queued = sorted(
+            (job for job in JOBS.values() if job.get("status") == "queued"),
+            key=lambda item: item.get("created_at", ""),
+        )
+        if not queued:
+            return {"job": None}
 
-    job = queued[0]
-    job["status"] = "processing"
-    job["progress"] = 1
-    job["worker_message"] = "Claimed by external worker"
-    job["updated_at"] = _now_iso()
-    _persist()
+        job = queued[0]
+        job["status"] = "processing"
+        job["progress"] = 1
+        job["worker_message"] = "Claimed by external worker"
+        job["updated_at"] = _now_iso()
+        _persist()
     return {
         "job": {
             "job_id": job["job_id"],
@@ -288,10 +329,11 @@ def worker_progress(job_id: str, payload: WorkerProgressRequest, x_worker_token:
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    job["progress"] = payload.progress
-    job["worker_message"] = payload.message
-    job["updated_at"] = _now_iso()
-    _persist()
+    with JOBS_LOCK:
+        job["progress"] = payload.progress
+        job["worker_message"] = payload.message
+        job["updated_at"] = _now_iso()
+        _persist()
     return {"status": "ok"}
 
 
@@ -311,14 +353,15 @@ def worker_failed(job_id: str, payload: WorkerFailedRequest, x_worker_token: str
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    job.update(
-        {
-            "status": "failed",
-            "progress": 100,
-            "error": payload.error,
-            "updated_at": _now_iso(),
-            "finished_at": _now_iso(),
-        }
-    )
-    _persist()
+    with JOBS_LOCK:
+        job.update(
+            {
+                "status": "failed",
+                "progress": 100,
+                "error": payload.error,
+                "updated_at": _now_iso(),
+                "finished_at": _now_iso(),
+            }
+        )
+        _persist()
     return {"status": "ok"}

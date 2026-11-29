@@ -4,7 +4,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BASE_DIR.parent
 
-STORAGE_DIR = BASE_DIR / "storage"
+STORAGE_DIR = Path(os.getenv("LENTA_STORAGE_DIR", BASE_DIR / "storage")).resolve()
 UPLOAD_DIR = STORAGE_DIR / "uploads"
 REPORT_DIR = STORAGE_DIR / "reports"
 
@@ -58,7 +58,7 @@ OCR_ENABLED = _env_bool("LENTA_USE_OCR", "1")
 OCR_LANG = os.getenv("LENTA_OCR_LANG", "ru")
 OCR_ENGINE = os.getenv("LENTA_OCR_ENGINE", "auto").lower()
 
-# Оставляем включённым: для повернутых ценников это полезно.
+# Повороты кропа на 90/180/270 градусов; по умолчанию выключено ради скорости.
 OCR_TRY_ROTATIONS = _env_bool("LENTA_OCR_TRY_ROTATIONS", "0")
 
 # По умолчанию выключено. LLM не должен "додумывать" из OCR-мусора.
@@ -66,6 +66,9 @@ LLM_REFINER_ENABLED = _env_bool("LENTA_USE_LLM_REFINER", "0")
 LLM_MODEL_PATH = os.getenv("LENTA_LLM_MODEL_PATH", "")
 
 WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")
+
+# Дополнительные CORS-источники фронтенда через запятую (к встроенному списку).
+CORS_ORIGINS = [item.strip() for item in os.getenv("CORS_ORIGINS", "").split(",") if item.strip()]
 
 # Было 300 — слишком много слабых кропов шло в OCR.
 MAX_CROPS_PER_VIDEO = int(os.getenv("LENTA_MAX_CROPS_PER_VIDEO", "25"))
