@@ -491,3 +491,13 @@ td {
     max-height: none;
   }
 }
+
+.demoNote {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #d99a00;
+  border-radius: 8px;
+  background: #fff4d6;
+  color: #5c4100;
+  font-weight: 600;
+}
