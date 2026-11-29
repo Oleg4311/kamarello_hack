@@ -1,0 +1,11 @@
+# Демо-worker без ML-зависимостей: видео не анализируется, строки синтетические.
+# Для настоящего распознавания см. worker/README.md.
+FROM python:3.11-slim
+WORKDIR /srv
+RUN pip install --no-cache-dir requests==2.32.3 pandas==2.2.3
+COPY backend/app ./backend/app
+COPY worker/worker.py ./worker/worker.py
+ENV PYTHONUNBUFFERED=1 \
+    LENTA_USE_CV_DETECTOR=0 \
+    LENTA_SAMPLE_DATA_DIR=/srv/demo-samples
+CMD ["python", "worker/worker.py"]
