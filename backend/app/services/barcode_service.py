@@ -5,12 +5,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from app.services.image_io import read_image
+
 
 def _coerce_image(image: np.ndarray | str | Path) -> np.ndarray | None:
     if isinstance(image, np.ndarray):
         return image
 
-    return cv2.imread(str(image))
+    return read_image(image)
 
 
 def _normalize_for_qr(image: np.ndarray) -> np.ndarray:
