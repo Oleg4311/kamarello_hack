@@ -80,7 +80,7 @@ def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) ->
         return df
 
     rows = []
-    for i in range(random.randint(8, 16)):
+    for _ in range(random.randint(8, 16)):
         name, barcode, default, card, color = random.choice(DEMO_PRODUCTS)
         x = random.randint(120, 3200)
         y = random.randint(400, 1900)
