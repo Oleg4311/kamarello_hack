@@ -199,9 +199,13 @@ async def create_job(file: UploadFile = File(...)):
                 break
             written += len(chunk)
             if written > MAX_UPLOAD_BYTES:
-                upload_path.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail=f"File too large. Limit: {MAX_UPLOAD_MB} MB")
+                break
             buffer.write(chunk)
+
+    if written > MAX_UPLOAD_BYTES:
+        # Удаляем после закрытия: Windows не даёт удалить открытый файл.
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=413, detail=f"File too large. Limit: {MAX_UPLOAD_MB} MB")
 
     with JOBS_LOCK:
         JOBS[job_id] = {
