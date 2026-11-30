@@ -27,6 +27,8 @@ venv/
 env/
 
 # FastAPI runtime data
+backend/app/storage/
+worker/tmp/
 backend/storage/
 backend/app/**/__pycache__/
 

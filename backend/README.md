@@ -1,6 +1,6 @@
 # Kamarello Backend
 
-FastAPI backend for video upload, YOLOv8 price-tag detection, optional PaddleOCR, rule-based parsing, and CSV/XLSX export.
+FastAPI backend for video upload, YOLO11 price-tag detection, optional PaddleOCR, rule-based parsing, and CSV/XLSX export.
 
 ## Run
 
@@ -18,6 +18,8 @@ Optional OCR:
 ```bash
 pip install -r requirements-ocr.txt
 ```
+
+The API process only stores uploads, job state and reports; the recognition modules in `app/services` are executed by the external worker (`../worker`).
 
 ## Endpoints
 

@@ -5,7 +5,6 @@ from pathlib import Path
 import pandas as pd
 
 from app.config import DETECTOR_ENABLED
-from app.services.cv_detector_adapter import try_analyze_with_cv_detector
 
 REQUIRED_COLUMNS = [
     'filename','product_name','price_default','price_card','price_discount','barcode','discount_amount','id_sku',
@@ -14,12 +13,13 @@ REQUIRED_COLUMNS = [
     'wholesale_level_2_count','wholesale_level_2_price','action_price_qr','action_code_qr'
 ]
 
+# Выдуманные товары; штрихкоды с префиксом 200 (внутренние коды) не принадлежат реальным товарам.
 DEMO_PRODUCTS = [
-    ('Молоко ЛЕНТА пастеризованное 2.5% 930 мл', '4607004890012', 89.99, 74.99, 'blue'),
-    ('Йогурт питьевой клубника 270 г', '4607084123120', 69.99, 59.99, 'red'),
-    ('Сыр полутвердый Российский 45% 200 г', '4607012345678', 249.99, 199.99, 'yellow'),
-    ('Мед натуральный липовый 500 г', '4603552017456', 415.79, 316.99, 'red'),
-    ('Напиток безалкогольный SANTO STEFANO 0.25L', '4670025474665', 252.63, 129.99, 'red'),
+    ('Печенье «Выдуманка» овсяное 250 г', '2000000000015', 89.99, 74.99, 'blue'),
+    ('Сок «Образец» яблочный 1 л', '2000000000022', 119.99, 99.99, 'red'),
+    ('Чай «Демо Лавка» чёрный 90 г', '2000000000039', 159.99, 119.99, 'yellow'),
+    ('Варенье «Пример и Ко» вишнёвое 400 г', '2000000000046', 239.99, 179.99, 'red'),
+    ('Крупа «Тестовый Двор» гречневая 900 г', '2000000000053', 134.99, 101.99, 'red'),
 ]
 
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -50,19 +50,20 @@ def _find_sample_for_video(video_name: str, sample_dir: Path) -> Path | None:
     return random.choice(all_csv) if all_csv else None
 
 def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) -> pd.DataFrame:
-    try:
+    """Единая точка входа worker'а.
+
+    Настоящее распознавание выполняется только при LENTA_USE_CV_DETECTOR=1 (по умолчанию).
+    При LENTA_USE_CV_DETECTOR=0 видео НЕ анализируется: возвращается либо готовый CSV
+    из sample_dir (mode=sample-csv-adapter), либо случайные строки (generated-mock-adapter).
+    """
+    if DETECTOR_ENABLED:
+        # Импорт здесь, чтобы демо-режим не требовал OpenCV и ML-зависимостей.
+        from app.services.cv_detector_adapter import try_analyze_with_cv_detector
+
         detected = try_analyze_with_cv_detector(video_path, progress_callback)
         if detected is not None and not detected.empty:
             detected.attrs['mode'] = 'cv-detector-yolo11-tracking'
             return detected
-    except Exception as exc:
-        if DETECTOR_ENABLED:
-            raise
-        if progress_callback:
-            progress_callback(8)
-        print(f'CV detector unavailable, falling back to sample/mock adapter: {exc}')
-
-    if DETECTOR_ENABLED:
         raise RuntimeError('YOLO11 detector finished without price-tag records')
 
     # Fallback for demo and for environments without local CV dependencies/model weights.
@@ -80,7 +81,7 @@ def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) ->
         return df
 
     rows = []
-    for i in range(random.randint(8, 16)):
+    for _ in range(random.randint(8, 16)):
         name, barcode, default, card, color = random.choice(DEMO_PRODUCTS)
         x = random.randint(120, 3200)
         y = random.randint(400, 1900)
@@ -92,7 +93,7 @@ def analyze_video(video_path: Path, sample_dir: Path, progress_callback=None) ->
             'price_discount': 'нет',
             'barcode': barcode,
             'discount_amount': f'-{round((1-card/default)*100)}%',
-            'id_sku': str(random.randint(270000000000, 370999999999)),
+            'id_sku': f'000{random.randrange(10**9):09d}',
             'print_datetime': 'нет',
             'code': 'нет',
             'additional_info': 'нет',

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG, OCR_TRY_ROTATIONS
+from app.services.image_io import read_image
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def _coerce_image(image_or_path: np.ndarray | str | Path) -> np.ndarray | None:
     if isinstance(image_or_path, np.ndarray):
         return image_or_path
 
-    return cv2.imread(str(image_or_path))
+    return read_image(image_or_path)
 
 
 def _box_to_xyxy(box: Any) -> list[int]:
@@ -568,6 +569,19 @@ def _select_best_orientation(
     }
 
 
+def _to_markdown(rows_df: pd.DataFrame) -> str:
+    """Markdown-таблица нужна только LLM: без неё OCR-результат не должен теряться."""
+    if rows_df.empty:
+        return ""
+
+    try:
+        return rows_df.to_markdown()
+
+    except ImportError as exc:
+        logger.warning("Markdown table skipped (install tabulate): %s", exc)
+        return ""
+
+
 def ocr_result_to_payload(
     results: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
@@ -604,7 +618,7 @@ def ocr_result_to_payload(
                 merged_rows.append(" | ".join(dict.fromkeys(values)))
 
     plain_lines = merged_rows or [line["text"] for line in raw_lines]
-    markdown = rows_df.to_markdown() if not rows_df.empty else ""
+    markdown = _to_markdown(rows_df)
 
     return {
         "raw_lines": raw_lines,
