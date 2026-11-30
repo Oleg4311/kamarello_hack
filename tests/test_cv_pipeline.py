@@ -87,7 +87,7 @@ def test_adapter_keeps_only_rows_with_price_evidence(tmp_path, monkeypatch):
     df = adapter._records_to_result_frame(tmp_path / "video.mp4", records)
     assert list(df.columns) == adapter.REQUIRED_COLUMNS
     assert len(df) == 1
-    assert df["price_default"][0] == "99.90"
+    assert df["price_discount"][0] == "99.90"
     assert "crop=tag.jpg" in df["additional_info"][0]
     assert "rejected" not in df["additional_info"][0]
 
@@ -105,7 +105,7 @@ def test_adapter_respects_crop_limit(tmp_path, monkeypatch):
     records = make_records(tmp_path, monkeypatch, {"a.jpg": ["Цена 10,00"], "b.jpg": ["Цена 20,00"]})
     monkeypatch.setattr(adapter, "MAX_CROPS_PER_VIDEO", 1)
     df = adapter._records_to_result_frame(tmp_path / "video.mp4", records)
-    assert df["price_default"].tolist() == ["20.00"]
+    assert df["price_discount"].tolist() == ["20.00"]
 
 
 @pytest.fixture
