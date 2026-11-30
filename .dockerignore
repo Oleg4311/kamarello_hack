@@ -1,0 +1,6 @@
+# Контекст корня используется только worker/Dockerfile.demo.
+**
+!backend/app/**
+!worker/worker.py
+**/__pycache__
+backend/app/storage

@@ -54,6 +54,16 @@ type HistoryItem = {
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
+const VIDEO_EXTENSIONS = /\.(mp4|mov|avi|mkv|webm)$/i;
+
+// Режимы worker'а, в которых видео не анализируется.
+const DEMO_MODE_NOTES: Record<string, string> = {
+  "sample-csv-adapter":
+    "Демо-режим: видео не анализировалось. Показаны строки из заранее подготовленного CSV.",
+  "generated-mock-adapter":
+    "Демо-режим: видео не анализировалось. Строки сгенерированы случайно (синтетические данные).",
+};
+
 const RESULT_COLUMNS = [
   "product_name",
   "price_default",
@@ -157,7 +167,8 @@ function App() {
   const pick = (selected?: File) => {
     if (!selected) return;
 
-    if (!selected.type.startsWith("video/")) {
+    // Для MKV и AVI браузер может не определить MIME-тип, поэтому смотрим и расширение.
+    if (!selected.type.startsWith("video/") && !VIDEO_EXTENSIONS.test(selected.name)) {
       setMessage("Загрузите видеофайл: MP4, MOV, AVI, MKV или WEBM.");
       return;
     }
@@ -232,6 +243,7 @@ function App() {
   };
 
   const rows = job?.preview_rows ?? [];
+  const demoNote = DEMO_MODE_NOTES[String(job?.metrics?.mode ?? "")];
 
   const stage =
     job?.status === "done"
@@ -269,7 +281,7 @@ function App() {
           <input
             ref={inputRef}
             type="file"
-            accept="video/*"
+            accept="video/*,.mp4,.mov,.avi,.mkv,.webm"
             onChange={(event) => pick(event.target.files?.[0])}
             hidden
           />
@@ -402,6 +414,12 @@ function App() {
                 </button>
               </div>
             </div>
+
+            {demoNote && (
+              <p className="demoNote" role="status">
+                {demoNote}
+              </p>
+            )}
 
             {rows.length ? (
               <div className="tableWrap">
@@ -561,7 +579,9 @@ function Metric({ label, value }: { label: string; value: React.ReactNode }) {
 function formatDate(value?: string | null) {
   if (!value) return "—";
 
-  const date = new Date(value);
+  // Backend отдаёт UTC без суффикса зоны: без "Z" браузер счёл бы время местным.
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(value);
+  const date = new Date(hasZone ? value : `${value}Z`);
 
   if (Number.isNaN(date.getTime())) {
     return "—";

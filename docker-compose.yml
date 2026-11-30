@@ -2,7 +2,10 @@ services:
   backend:
     build: ./backend
     ports:
-      - "8765:8000"
+      - "${BACKEND_PORT:-8765}:8000"
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
     volumes:
       - ./backend/storage:/app/storage
   frontend:
@@ -11,6 +14,18 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8765}
     ports:
-      - "5174:80"
+      - "${FRONTEND_PORT:-5174}:80"
+    depends_on:
+      - backend
+  # docker compose --profile demo up --build
+  # Видео не анализируется: строки отчёта синтетические.
+  demo-worker:
+    profiles: ["demo"]
+    build:
+      context: .
+      dockerfile: worker/Dockerfile.demo
+    environment:
+      BACKEND_URL: http://backend:8000
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
     depends_on:
       - backend

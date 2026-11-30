@@ -25,6 +25,8 @@ PRICE_RE = re.compile(r"(?<!\d)(\d{2,4})\s*(?:[,.]|\s)\s*(\d{2})(?!\d)")
 BARCODE_RE = re.compile(r"(?<!\d)(\d{8,14})(?!\d)")
 DISCOUNT_RE = re.compile(r"-\s?\d{1,2}\s?%")
 DATE_RE = re.compile(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?:\s+\d{1,2}:\d{2})?\b")
+# Буква O (латинская или кириллическая) рядом с цифрой — это почти всегда ноль.
+OCR_ZERO_RE = re.compile(r"(?:(?<=\d)|(?<=\d[,.]))[O\u041e]|[O\u041e](?=\d)")
 
 NO_CARD_MARKERS = (
     "без карты",
@@ -96,7 +98,11 @@ def _lines(ocr_result: dict[str, Any]) -> list[str]:
 
 def _norm(text: str) -> str:
     text = text.replace("|", " ").replace("\u20bd", " р ")
-    text = text.replace("O", "0").replace("\u041e", "0")
+    # Меняем только O возле цифр: названия товаров ("МОЛОКО") остаются как есть.
+    previous = None
+    while previous != text:
+        previous = text
+        text = OCR_ZERO_RE.sub("0", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
 
@@ -205,6 +211,9 @@ def _is_garbage_line(line: str) -> bool:
 
 def _price_candidates(line: str) -> list[str]:
     prices = []
+
+    # Дата печати "12.05.2026" не должна читаться как цена 12.05.
+    line = DATE_RE.sub(" ", line)
 
     for rub, kop in PRICE_RE.findall(line):
         value = f"{rub}.{kop}"

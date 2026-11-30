@@ -157,6 +157,16 @@ def expand_bbox(
     )
 
 
+def write_jpeg(path: Path, image: np.ndarray) -> bool:
+    # cv2.imwrite на Windows молча не пишет файлы с не-ASCII путём
+    # (например, кропы видео с русским названием), поэтому кодируем в память.
+    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 98])
+    if not ok:
+        return False
+    Path(path).write_bytes(encoded.tobytes())
+    return True
+
+
 class PriceTagProcessor:
     def __init__(
         self,
@@ -327,11 +337,9 @@ class PriceTagProcessor:
             img_name = f"{video_name}__{track.unique_id}__{ts}ms.jpg"
             img_path = self.crops_dir / img_name
 
-            cv2.imwrite(
-                str(img_path),
-                snap.frame,
-                [cv2.IMWRITE_JPEG_QUALITY, 98],
-            )
+            if not write_jpeg(img_path, snap.frame):
+                logging.warning(f"Could not save crop: {img_path}")
+                continue
 
             records.append(
                 {
