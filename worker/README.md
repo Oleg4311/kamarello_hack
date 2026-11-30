@@ -31,6 +31,6 @@ python worker/worker.py
 2. Render creates a queued job.
 3. Worker polls `/api/worker/jobs/next`.
 4. Worker downloads input video.
-5. Worker runs `backend.app.services.mock_model.analyze_video`.
+5. Worker runs `app.services.mock_model.analyze_video`.
 6. Worker posts rows to `/api/worker/jobs/{job_id}/result`.
 7. Render creates CSV/XLSX for frontend download.
