@@ -15,7 +15,7 @@
 - **Олег Белий** ([Oleg4311](https://github.com/Oleg4311)) - full-stack разработчик, владелец репозитория.
 - [Vladimir-Plat](https://github.com/Vladimir-Plat) - участник команды; по истории коммитов - скрипты подготовки данных, обучения и инференса детектора в `price_tag_detector/`.
 
-Вклад участников виден в истории коммитов. Состояние на конец хакатона отмечено тегом [`hackathon`](https://github.com/Oleg4311/kamarello_hack/tree/hackathon).
+Вклад участников виден в истории коммитов. Состояние на конец хакатона отмечено тегом [`hackathon`](https://github.com/Oleg4311/shelfvision/tree/hackathon).
 
 ## Что настоящее, а что заглушка
 
