@@ -95,7 +95,7 @@ button:disabled {
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(320px, 410px) 1fr;
+  grid-template-columns: minmax(320px, 410px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -203,6 +203,9 @@ button:disabled {
 
 .workarea {
   display: grid;
+  /* Широкая таблица прокручивается внутри панели, а не растягивает страницу. */
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 16px;
 }
 
