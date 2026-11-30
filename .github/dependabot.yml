@@ -9,6 +9,15 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    ignore:
+      # Мажорные версии переносятся вручную после проверки
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # numpy 2.5 и scipy 1.18 требуют Python 3.12, а CI и образы пока на 3.11
+      - dependency-name: numpy
+        versions: [">=2.5"]
+      - dependency-name: scipy
+        versions: [">=1.18"]
   - package-ecosystem: npm
     directory: "/frontend"
     schedule:
