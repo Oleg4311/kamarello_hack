@@ -1,7 +1,7 @@
 """
 Colab quick start:
 
-!git clone https://github.com/Oleg4311/kamarello_hack.git
+!git clone https://github.com/Oleg4311/shelfvision.git
 %cd kamarello_hack
 !pip install -r worker/requirements.txt
 
