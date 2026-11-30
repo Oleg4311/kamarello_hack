@@ -59,20 +59,21 @@ def test_jobs_are_claimed_oldest_first(api):
     assert api.get("/api/worker/jobs/next").json()["job"]["job_id"] == first
 
 
-def test_one_job_is_claimed_once_under_concurrency(api, monkeypatch):
-    upload(api)
+def test_one_job_is_claimed_once_under_concurrency(api):
+    job_id = upload(api).json()["job_id"]
     barrier = threading.Barrier(2)
-    original = main._now_iso
 
-    def slow_now():
-        # Без блокировки оба потока дошли бы сюда с одной и той же задачей.
-        try:
-            barrier.wait(timeout=0.5)
-        except threading.BrokenBarrierError:
-            pass
-        return original()
+    class SlowJob(dict):
+        # Пауза между выбором задачи и её захватом: без блокировки оба потока окажутся здесь.
+        def __setitem__(self, key, value):
+            if key == "status":
+                try:
+                    barrier.wait(timeout=0.5)
+                except threading.BrokenBarrierError:
+                    pass
+            super().__setitem__(key, value)
 
-    monkeypatch.setattr(main, "_now_iso", slow_now)
+    main.JOBS[job_id] = SlowJob(main.JOBS[job_id])
     results = []
     threads = [
         threading.Thread(target=lambda: results.append(main.worker_next_job(x_worker_token=None)))
