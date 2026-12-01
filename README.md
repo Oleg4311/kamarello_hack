@@ -116,7 +116,7 @@ npm run typecheck --prefix frontend && npm run build --prefix frontend
 
 **На хакатоне** (тег `hackathon`): интерфейс с историей обработок, FastAPI backend, внешний worker, цепочка YOLO11 + трекинг + OCR + правила + QR, опциональная LLM, скрипты обучения детектора, развёртывание на Vercel и Render.
 
-**После хакатона** (доработки сделаны с помощью Claude Code):
+**После хакатона**:
 
 - разбор OCR: названия заглавными буквами больше не искажаются заменой «О» на ноль; дата печати не читается как цена;
 - добавлена зависимость `tabulate`: без неё результат OCR мог целиком отбрасываться;
@@ -150,4 +150,4 @@ Prototype built for the Lenta Tech Life Hack hackathon: shelf videos in, price-t
 - **Team:** Oleg Belii (Oleg4311, full-stack developer, repository owner) and Vladimir-Plat; see the commit history.
 - **Demo:** `docker compose --profile demo up --build`, then open <http://localhost:5174>. The demo does **not** analyze video; all rows are synthetic.
 - **Real recognition** needs trained detector weights, which are **not** in the repository. It was not run during the post-hackathon work, and no accuracy figures are claimed.
-- **After the hackathon:** bug fixes, tests, CI and documentation, done with Claude Code. The `hackathon` tag marks the original state.
+- **After the hackathon:** bug fixes, tests, CI and documentation. The `hackathon` tag marks the original state.
