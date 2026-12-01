@@ -2,7 +2,7 @@
 # Для настоящего распознавания см. worker/README.md.
 FROM python:3.11-slim
 WORKDIR /srv
-RUN pip install --no-cache-dir requests==2.32.3 pandas==2.2.3
+RUN pip install --no-cache-dir requests==2.34.2 pandas==2.2.3
 COPY backend/app ./backend/app
 COPY worker/worker.py ./worker/worker.py
 ENV PYTHONUNBUFFERED=1 \

@@ -1,6 +1,6 @@
 # Тесты и линт лёгкой части: без torch, ultralytics, OCR-движков и весов.
 -r backend/requirements.txt
-pytest==8.3.4
+pytest==9.2.0
 httpx==0.28.1
 ruff==0.9.2
 numpy==1.26.4
