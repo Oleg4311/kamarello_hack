@@ -42,3 +42,7 @@ updates:
     groups:
       docker:
         patterns: ["*"]
+    ignore:
+      # Python в образах переносится вручную вместе с версией в CI (сейчас 3.11)
+      - dependency-name: python
+        versions: [">=3.12"]
