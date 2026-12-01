@@ -1,6 +1,6 @@
 # Демо-worker без ML-зависимостей: видео не анализируется, строки синтетические.
 # Для настоящего распознавания см. worker/README.md.
-FROM python:3.11-slim
+FROM python:3.15-slim
 WORKDIR /srv
 RUN pip install --no-cache-dir requests==2.32.3 pandas==2.2.3
 COPY backend/app ./backend/app
