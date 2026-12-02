@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG, OCR_TRY_ROTATIONS
+from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG, OCR_PADDLE_LANG, OCR_TRY_ROTATIONS
 from app.services.image_io import read_image
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,8 @@ def preprocess_variants(image: np.ndarray) -> dict[str, np.ndarray]:
 
     return {
         "normalized_x2": upscale(norm, 2.0),
+        # Цветная копия: на красных ценниках серый CLAHE ухудшает контраст цифр
+        "color_x3": upscale(image if len(image.shape) == 3 else cv2.cvtColor(image, cv2.COLOR_GRAY2BGR), 3.0),
     }
 
 
@@ -54,7 +56,6 @@ def orientation_variants(image: np.ndarray) -> dict[str, np.ndarray]:
             {
                 "r90cw": cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE),
                 "r90ccw": cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE),
-                "r180": cv2.rotate(image, cv2.ROTATE_180),
             }
         )
 
@@ -156,14 +157,14 @@ def _get_ocr_engine() -> Any | None:
         try:
             from paddleocr import PaddleOCR
 
-            _ocr_engine = PaddleOCR(use_angle_cls=True, lang=OCR_LANG, show_log=False)
+            _ocr_engine = PaddleOCR(use_angle_cls=False, lang=OCR_PADDLE_LANG, show_log=False)
             _ocr_backend = "paddle"
 
         except TypeError:
             try:
                 from paddleocr import PaddleOCR
 
-                _ocr_engine = PaddleOCR(lang=OCR_LANG)
+                _ocr_engine = PaddleOCR(lang=OCR_PADDLE_LANG)
                 _ocr_backend = "paddle"
 
             except Exception as exc:
@@ -258,6 +259,10 @@ def _line_is_probably_noise(text: str, score: float) -> bool:
     if score < 0.45:
         return True
 
+    # Крупная цена и копейки приходят отдельными короткими числами
+    if re.fullmatch(r"\d{2,4}", stripped) and score >= 0.7:
+        return False
+
     if len(stripped) <= 2:
         return True
 
@@ -306,7 +311,7 @@ def extract_text_from_image(img: np.ndarray) -> list[dict[str, Any]]:
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if len(img.shape) == 3 else img
             result = engine.readtext(rgb, detail=1, paragraph=False)
         else:
-            result = engine.predict(img) if hasattr(engine, "predict") else engine.ocr(img, cls=True)
+            result = engine.predict(img) if hasattr(engine, "predict") else engine.ocr(img, cls=False)
 
     except Exception as exc:
         if _ocr_backend == "paddle" and not _paddle_runtime_failed:
