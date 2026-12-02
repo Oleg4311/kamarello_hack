@@ -57,9 +57,12 @@ DETECTOR_CROP_PADDING = float(os.getenv("LENTA_DETECTOR_CROP_PADDING", "0.04"))
 OCR_ENABLED = _env_bool("LENTA_USE_OCR", "1")
 OCR_LANG = os.getenv("LENTA_OCR_LANG", "ru")
 OCR_ENGINE = os.getenv("LENTA_OCR_ENGINE", "auto").lower()
+# Язык распознавания PaddleOCR. Русская модель PP-OCRv3 на этих кропах не читает даже цифры, поэтому по умолчанию en.
+OCR_PADDLE_LANG = os.getenv("LENTA_OCR_PADDLE_LANG", "en")
 
-# Повороты кропа на 90/180/270 градусов; по умолчанию выключено ради скорости.
-OCR_TRY_ROTATIONS = _env_bool("LENTA_OCR_TRY_ROTATIONS", "0")
+# Повороты кропа на 90 градусов в обе стороны: ценники на стеллажах снимаются повёрнутыми.
+# Отключите (0), если все кропы уже расположены горизонтально: так OCR работает втрое быстрее.
+OCR_TRY_ROTATIONS = _env_bool("LENTA_OCR_TRY_ROTATIONS", "1")
 
 # По умолчанию выключено. LLM не должен "додумывать" из OCR-мусора.
 LLM_REFINER_ENABLED = _env_bool("LENTA_USE_LLM_REFINER", "0")

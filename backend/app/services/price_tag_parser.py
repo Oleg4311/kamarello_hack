@@ -252,6 +252,51 @@ def _largest_lower_price(lines: list[str]) -> str:
     return sorted(scored, key=lambda x: (x[0], x[1]), reverse=True)[0][2]
 
 
+def _box_height(line: dict[str, Any]) -> float:
+    box = line.get("boxes") or []
+    return float(box[3] - box[1]) if len(box) == 4 else 0.0
+
+
+def _big_price(ocr_result: dict[str, Any], discount: str) -> tuple[str, str]:
+    """Цена по карте и обычная цена по строкам OCR одного поворота.
+
+    Крупная цена - самое высокое отдельное число из 2-4 цифр; копейки - отдельное двузначное число
+    заметно мельче. Обычная цена - число, которое при скидке даёт крупную (допуск 3%).
+    Ответ берётся голосованием по вариантам обработки.
+    """
+    by_variant: dict[str, list[dict[str, Any]]] = {}
+    for line in ocr_result.get("raw_lines", []):
+        by_variant.setdefault(str(line.get("variant", "")), []).append(line)
+
+    votes: dict[str, int] = {}
+    kop_votes: dict[str, int] = {}
+    default_votes: dict[str, int] = {}
+    for lines in by_variant.values():
+        numbers = [(str(x.get("text", "")).strip(), _box_height(x)) for x in lines]
+        numbers = [(t, h) for t, h in numbers if re.fullmatch(r"\d{2,4}", t)]
+        wholes = [(t, h) for t, h in numbers if len(t) >= 3]
+        if not wholes:
+            continue
+        big, big_h = max(wholes, key=lambda item: item[1])
+        votes[big] = votes.get(big, 0) + 1
+        for t, h in numbers:
+            if len(t) == 2 and h < big_h * 0.7:
+                kop_votes[t] = kop_votes.get(t, 0) + 1
+        percent = re.search(r"\d+", discount or "")
+        if percent:
+            expected = int(big) / (1 - int(percent.group(0)) / 100)
+            near = [t for t, _ in wholes if t != big and abs(int(t) - expected) <= expected * 0.03]
+            for t in near:
+                default_votes[t] = default_votes.get(t, 0) + 1
+    if not votes:
+        return "", ""
+    whole = max(votes, key=votes.get)
+    kop = max(kop_votes, key=kop_votes.get) if kop_votes else ""
+    card = f"{whole}.{kop}" if kop else whole
+    default = max(default_votes, key=default_votes.get) if default_votes else ""
+    return card, default
+
+
 def parse_price_tag_ocr(
     ocr_result: dict[str, Any],
     crop_path: Path | None = None,
@@ -288,6 +333,13 @@ def parse_price_tag_ocr(
             result["price_default"] = price
         elif any(marker in lower for marker in CARD_MARKERS):
             result["price_card"] = price
+
+    if not result["price_card"]:
+        card, default = _big_price(ocr_result, result["discount_amount"])
+        if card:
+            result["price_card"] = card
+            if default and not result["price_default"]:
+                result["price_default"] = default
 
     result["price_discount"] = _largest_lower_price(lines)
 
