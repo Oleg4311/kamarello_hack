@@ -43,11 +43,23 @@ class Track:
     best: Optional[FrameSnapshot] = None
     last_seen_frame: int = 0
     finished: bool = False
+    # Лучшие кадры метки, разнесённые по времени: OCR читает каждый, результаты объединяются голосованием
+    top: List[FrameSnapshot] = field(default_factory=list)
 
-    def update(self, snapshot: FrameSnapshot, frame_idx: int):
+    def update(self, snapshot: FrameSnapshot, frame_idx: int, keep: int = 1, min_gap_ms: float = 150.0):
         self.last_seen_frame = frame_idx
         if self.best is None or snapshot.quality_score > self.best.quality_score:
             self.best = snapshot
+
+        # Соседние кадры почти одинаковы: из близких по времени оставляется лучший
+        near = [s for s in self.top if abs(s.frame_timestamp_ms - snapshot.frame_timestamp_ms) < min_gap_ms]
+        if near:
+            if snapshot.quality_score <= max(s.quality_score for s in near):
+                return
+            self.top = [s for s in self.top if s not in near]
+        self.top.append(snapshot)
+        self.top.sort(key=lambda s: s.quality_score, reverse=True)
+        del self.top[max(1, keep):]
 
 
 def laplacian_variance(gray_crop: np.ndarray) -> float:
@@ -178,6 +190,7 @@ class PriceTagProcessor:
         use_gpu: bool = True,
         min_crop_px: int = 80,
         crop_padding: float | None = None,
+        frames_per_track: int = 1,
     ):
         self.output_dir = Path(output_dir)
         self.crops_dir = self.output_dir / "crops"
@@ -187,6 +200,7 @@ class PriceTagProcessor:
         self.iou_threshold = iou_threshold
         self.max_missed_frames = max_missed_frames
         self.min_crop_px = min_crop_px
+        self.frames_per_track = max(1, int(frames_per_track))
         self.crop_padding = (
             float(os.getenv("LENTA_DETECTOR_CROP_PADDING", "0.04"))
             if crop_padding is None
@@ -297,7 +311,7 @@ class PriceTagProcessor:
                     if tid not in self.tracks:
                         self.tracks[tid] = Track(track_id=tid)
 
-                    self.tracks[tid].update(snap, frame_idx)
+                    self.tracks[tid].update(snap, frame_idx, keep=self.frames_per_track)
 
             for tid, track in list(self.tracks.items()):
                 if frame_idx - track.last_seen_frame > self.max_missed_frames:
@@ -341,6 +355,15 @@ class PriceTagProcessor:
                 logging.warning(f"Could not save crop: {img_path}")
                 continue
 
+            extra_names = []
+            for number, other in enumerate(track.top):
+                if other is snap:
+                    continue
+                other_ts = int(round(other.frame_timestamp_ms))
+                other_name = f"{video_name}__{track.unique_id}__{other_ts}ms_f{number}.jpg"
+                if write_jpeg(self.crops_dir / other_name, other.frame):
+                    extra_names.append(other_name)
+
             records.append(
                 {
                     "filename": video_name,
@@ -355,6 +378,7 @@ class PriceTagProcessor:
                     "sharpness": round(snap.sharpness, 2),
                     "quality_score": round(snap.quality_score, 4),
                     "crop_file": img_name,
+                    "extra_crops": "|".join(extra_names),
                 }
             )
 
@@ -375,6 +399,7 @@ CSV_FIELDS = [
     "sharpness",
     "quality_score",
     "crop_file",
+    "extra_crops",
 ]
 
 

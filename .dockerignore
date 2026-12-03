@@ -1,6 +1,7 @@
-# Контекст корня используется только worker/Dockerfile.demo.
+# Контекст корня используется образами worker (worker/Dockerfile и worker/Dockerfile.demo).
 **
 !backend/app/**
 !worker/worker.py
+!worker/requirements.txt
 **/__pycache__
 backend/app/storage

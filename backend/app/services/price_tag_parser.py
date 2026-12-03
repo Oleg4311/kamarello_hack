@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.services import tag_layout
+
 PRICE_FIELDS = {
     "product_name": "",
     "price_default": "",
@@ -252,49 +254,9 @@ def _largest_lower_price(lines: list[str]) -> str:
     return sorted(scored, key=lambda x: (x[0], x[1]), reverse=True)[0][2]
 
 
-def _box_height(line: dict[str, Any]) -> float:
-    box = line.get("boxes") or []
-    return float(box[3] - box[1]) if len(box) == 4 else 0.0
-
-
 def _big_price(ocr_result: dict[str, Any], discount: str) -> tuple[str, str]:
-    """Цена по карте и обычная цена по строкам OCR одного поворота.
-
-    Крупная цена - самое высокое отдельное число из 2-4 цифр; копейки - отдельное двузначное число
-    заметно мельче. Обычная цена - число, которое при скидке даёт крупную (допуск 3%).
-    Ответ берётся голосованием по вариантам обработки.
-    """
-    by_variant: dict[str, list[dict[str, Any]]] = {}
-    for line in ocr_result.get("raw_lines", []):
-        by_variant.setdefault(str(line.get("variant", "")), []).append(line)
-
-    votes: dict[str, int] = {}
-    kop_votes: dict[str, int] = {}
-    default_votes: dict[str, int] = {}
-    for lines in by_variant.values():
-        numbers = [(str(x.get("text", "")).strip(), _box_height(x)) for x in lines]
-        numbers = [(t, h) for t, h in numbers if re.fullmatch(r"\d{2,4}", t)]
-        wholes = [(t, h) for t, h in numbers if len(t) >= 3]
-        if not wholes:
-            continue
-        big, big_h = max(wholes, key=lambda item: item[1])
-        votes[big] = votes.get(big, 0) + 1
-        for t, h in numbers:
-            if len(t) == 2 and h < big_h * 0.7:
-                kop_votes[t] = kop_votes.get(t, 0) + 1
-        percent = re.search(r"\d+", discount or "")
-        if percent:
-            expected = int(big) / (1 - int(percent.group(0)) / 100)
-            near = [t for t, _ in wholes if t != big and abs(int(t) - expected) <= expected * 0.03]
-            for t in near:
-                default_votes[t] = default_votes.get(t, 0) + 1
-    if not votes:
-        return "", ""
-    whole = max(votes, key=votes.get)
-    kop = max(kop_votes, key=kop_votes.get) if kop_votes else ""
-    card = f"{whole}.{kop}" if kop else whole
-    default = max(default_votes, key=default_votes.get) if default_votes else ""
-    return card, default
+    """Цена по карте и обычная цена по расположению чисел на метке."""
+    return tag_layout.prices(ocr_result, discount)
 
 
 def parse_price_tag_ocr(
@@ -309,9 +271,17 @@ def parse_price_tag_ocr(
     text = "\n".join(lines)
     text_lower = text.lower()
 
-    discount = DISCOUNT_RE.search(text)
-    if discount:
-        result["discount_amount"] = discount.group(0).replace(" ", "")
+    raw_texts = [str(x.get("text", "")) for x in ocr_result.get("raw_lines", [])]
+    discounts = [m.group(0).replace(" ", "") for t in raw_texts for m in DISCOUNT_RE.finditer(t)]
+    if not discounts:
+        # Минус перед процентом OCR часто теряет
+        discounts = [f"-{m.group(1)}%" for t in raw_texts for m in re.finditer(r"(?<![\d,.])([1-7]\d|[5-9])\s?%", t)]
+    if discounts:
+        result["discount_amount"] = max(discounts, key=discounts.count)
+    else:
+        discount = DISCOUNT_RE.search(text)
+        if discount:
+            result["discount_amount"] = discount.group(0).replace(" ", "")
 
     for barcode in BARCODE_RE.findall(text):
         if _ean_checksum_ok(barcode):
@@ -327,6 +297,10 @@ def parse_price_tag_ocr(
         price = _first_price(line)
 
         if not price:
+            continue
+
+        # При чтении по рамкам цене у подписи доверяем только с явными копейками: иначе это склейка соседних чисел
+        if ocr_result.get("raw_lines") and not re.search(r"\d[,.]\d{2}", line):
             continue
 
         if any(marker in lower for marker in NO_CARD_MARKERS):
@@ -394,7 +368,7 @@ def parse_price_tag_ocr(
 
         top_lines.append(line)
 
-    result["product_name"] = " ".join(top_lines[:4])
+    result["product_name"] = tag_layout.product_name(ocr_result) or tag_layout.fix_homoglyphs(" ".join(top_lines[:4]))
 
     code_source_lines = [
         line

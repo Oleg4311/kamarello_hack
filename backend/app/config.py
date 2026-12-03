@@ -59,6 +59,12 @@ OCR_LANG = os.getenv("LENTA_OCR_LANG", "ru")
 OCR_ENGINE = os.getenv("LENTA_OCR_ENGINE", "auto").lower()
 # Язык распознавания PaddleOCR. Русская модель PP-OCRv3 на этих кропах не читает даже цифры, поэтому по умолчанию en.
 OCR_PADDLE_LANG = os.getenv("LENTA_OCR_PADDLE_LANG", "en")
+# Модели PaddleOCR 3. PP-OCRv5 для восточнославянских языков читает кириллицу и цифры на кропах заметно лучше PP-OCRv3.
+# Если модели с этими именами не загрузились, используется запасной вариант (PP-OCRv5 mobile det, затем английская модель).
+OCR_PADDLE_DET_MODEL = os.getenv("LENTA_PADDLE_DET_MODEL", "PP-OCRv6_medium_det")
+OCR_PADDLE_REC_MODEL = os.getenv("LENTA_PADDLE_REC_MODEL", "eslav_PP-OCRv5_mobile_rec")
+# Сколько раз пытаться загрузить модели OCR при сетевых сбоях (паузы 5, 15, 45 секунд и далее)
+OCR_INIT_RETRIES = int(os.getenv("LENTA_OCR_INIT_RETRIES", "4"))
 
 # Повороты кропа на 90 градусов в обе стороны: ценники на стеллажах снимаются повёрнутыми.
 # Отключите (0), если все кропы уже расположены горизонтально: так OCR работает втрое быстрее.
@@ -73,8 +79,11 @@ WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")
 # Дополнительные CORS-источники фронтенда через запятую (к встроенному списку).
 CORS_ORIGINS = [item.strip() for item in os.getenv("CORS_ORIGINS", "").split(",") if item.strip()]
 
-# Было 300 — слишком много слабых кропов шло в OCR.
-MAX_CROPS_PER_VIDEO = int(os.getenv("LENTA_MAX_CROPS_PER_VIDEO", "25"))
+# Верхний предел меток на видео: на полке их десятки, а лишние слабые кропы отсекает фильтр «похоже на ценник».
+MAX_CROPS_PER_VIDEO = int(os.getenv("LENTA_MAX_CROPS_PER_VIDEO", "200"))
+
+# Сколько лучших разнесённых по времени кадров одной метки читает OCR; результаты объединяются голосованием.
+FRAMES_PER_TRACK = max(1, int(os.getenv("LENTA_FRAMES_PER_TRACK", "5")))
 
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "250"))
 
