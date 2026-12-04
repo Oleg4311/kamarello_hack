@@ -13,12 +13,14 @@ from app.config import (
     DETECTOR_FORCE_CPU,
     DETECTOR_IOU,
     DETECTOR_MODEL_PATH,
+    FRAMES_PER_TRACK,
     LLM_REFINER_ENABLED,
     MAX_CROPS_PER_VIDEO,
     REPORT_DIR,
 )
 from app.services.barcode_service import read_codes_from_image
 from app.services.llm_text_refiner import refine_with_llm
+from app.services.consensus import dedup_tracks, merge_frames
 from app.services.ocr_service import extract_ocr_payload
 from app.services.price_tag_parser import parse_price_tag_ocr
 
@@ -127,60 +129,89 @@ def _result_row(
     }
 
 
-def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFrame:
-    rows: list[dict] = []
-    rejected_rows: list[dict] = []
+def _frame_files(record: dict, crops_dir: Path) -> list[Path]:
+    """Кроп лучшего кадра метки и кропы остальных отобранных кадров (если детектор их сохранил)."""
+    names = [str(record.get("crop_file", "") or "")]
+    names += [n for n in str(record.get("extra_crops", "") or "").split("|") if n]
+    return [crops_dir / n for n in names if n and (crops_dir / n).exists()]
 
+
+def _read_track(record: dict, crops_dir: Path) -> dict | None:
+    """OCR и разбор каждого отобранного кадра метки; ориентация определяется по первому кадру с текстом."""
+    files = _frame_files(record, crops_dir)
+    if not files:
+        return None
+
+    frames: list[dict] = []
+    orientation: str | None = None
+    accepted = False
+    ocr_lines = 0
+    codes: dict = {}
+
+    for index, path in enumerate(files):
+        ocr_result = extract_ocr_payload(path, orientation)
+        lines = len(ocr_result.get("raw_lines", []))
+        ocr_lines += lines
+        if orientation is None and lines:
+            orientation = ocr_result.get("orientation") or None
+
+        parsed = parse_price_tag_ocr(ocr_result, path)
+
+        if LLM_REFINER_ENABLED:
+            parsed = refine_with_llm(ocr_result.get("markdown_table") or ocr_result.get("plain_text", ""), parsed)
+
+        frame_codes = read_codes_from_image(path) if index == 0 else {}
+        if frame_codes.get("barcode") and not parsed.get("barcode"):
+            parsed["barcode"] = frame_codes["barcode"]
+        if index == 0:
+            codes = frame_codes
+
+        accepted = accepted or _has_price_tag_evidence(ocr_result, parsed, frame_codes)
+        frames.append(parsed)
+
+    return {
+        "record": record,
+        "frames": frames,
+        "parsed": merge_frames(frames),
+        "codes": codes,
+        "accepted": accepted,
+        "ocr_lines": ocr_lines,
+        "orientation": orientation or "",
+        "quality": float(record.get("quality_score", 0) or 0),
+    }
+
+
+def _records_to_result_frame(video_path: Path, records: list[dict]) -> pd.DataFrame:
+    crops_dir = REPORT_DIR / f"detector_{video_path.stem}" / "crops"
     records = sorted(records, key=lambda item: float(item.get("quality_score", 0) or 0), reverse=True)
 
-    for record in records[:MAX_CROPS_PER_VIDEO]:
-        crop_name = str(record.get("crop_file", "") or "")
-        crop_path = REPORT_DIR / f"detector_{video_path.stem}" / "crops" / crop_name
-        if not crop_name or not crop_path.exists():
-            continue
+    tracks = [t for t in (_read_track(r, crops_dir) for r in records[:MAX_CROPS_PER_VIDEO]) if t]
+    accepted = dedup_tracks([t for t in tracks if t["accepted"]])
+    rejected = [t for t in tracks if not t["accepted"]]
 
-        ocr_result = extract_ocr_payload(crop_path)
-        ocr_lines_count = len(ocr_result.get("raw_lines", []))
-        parsed = parse_price_tag_ocr(ocr_result, crop_path)
-
-        before_llm = dict(parsed)
-        llm_status = "disabled"
-        if LLM_REFINER_ENABLED:
-            parsed = refine_with_llm(
-                ocr_result.get("markdown_table") or ocr_result.get("plain_text", ""),
-                parsed,
-            )
-            llm_status = "used" if parsed != before_llm else "no_change_or_failed"
-
-        codes = read_codes_from_image(crop_path)
-        if codes.get("barcode") and not parsed.get("barcode"):
-            parsed["barcode"] = codes["barcode"]
-
-        processing_meta = (
+    def to_row(track: dict, rejected_flag: bool) -> dict:
+        record = track["record"]
+        meta = (
             f"pipeline=yolo_ocr_rules; "
-            f"ocr_lines={ocr_lines_count}; "
-            f"llm={llm_status}; "
-            f"crop={crop_name}; "
+            f"ocr_lines={track['ocr_lines']}; "
+            f"frames={len(track['frames'])}; "
+            f"merged_tracks={track.get('merged_tracks', 1)}; "
+            f"orientation={track['orientation']}; "
+            f"llm={'used' if LLM_REFINER_ENABLED else 'disabled'}; "
+            f"crop={record.get('crop_file', '')}; "
             f"track_id={record.get('track_id', '')}; "
             f"confidence={record.get('confidence', '')}; "
             f"quality={record.get('quality_score', '')}; "
             f"sharpness={record.get('sharpness', '')}"
         )
+        return _result_row(video_path, record, str(record.get("crop_file", "")), track["parsed"], track["codes"], meta,
+                           rejected=rejected_flag)
 
-        accepted = _has_price_tag_evidence(ocr_result, parsed, codes)
-        row = _result_row(video_path, record, crop_name, parsed, codes, processing_meta, rejected=not accepted)
-        if accepted:
-            rows.append(row)
-        else:
-            row["_debug_quality"] = float(record.get("quality_score", 0) or 0)
-            rejected_rows.append(row)
+    rows = [to_row(t, False) for t in accepted]
 
-    if not rows and rejected_rows:
-        rejected_rows.sort(key=lambda item: item.get("_debug_quality", 0), reverse=True)
-        rows = [
-            {key: value for key, value in row.items() if key != "_debug_quality"}
-            for row in rejected_rows[: min(20, MAX_CROPS_PER_VIDEO)]
-        ]
+    if not rows and rejected:
+        rejected.sort(key=lambda item: item["quality"], reverse=True)
+        rows = [to_row(t, True) for t in rejected[: min(20, MAX_CROPS_PER_VIDEO)]]
 
     return pd.DataFrame(rows, columns=REQUIRED_COLUMNS)
 
@@ -210,6 +241,7 @@ def try_analyze_with_cv_detector(
         iou_threshold=DETECTOR_IOU,
         crop_padding=DETECTOR_CROP_PADDING,
         use_gpu=not DETECTOR_FORCE_CPU,
+        frames_per_track=FRAMES_PER_TRACK,
     )
 
     if progress_callback:

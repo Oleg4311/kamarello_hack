@@ -78,3 +78,21 @@ def test_color_copy_is_added_for_ocr(ocr_service):
 
     variants = ocr_service.preprocess_variants(np.zeros((20, 10, 3), dtype=np.uint8))
     assert variants["color_x3"].shape == (60, 30, 3)
+
+
+def test_glued_digit_is_dropped_only_when_the_short_reading_is_as_frequent():
+    glued = [line("2259", 120, "a"), line("259", 120, "b")]
+    assert _big_price({"raw_lines": glued}, "")[0] == "259"
+    real = [line("1299", 120, "a"), line("1299", 120, "b"), line("299", 120, "c")]
+    assert _big_price({"raw_lines": real}, "")[0] == "1299"
+
+
+def test_name_is_taken_above_the_price_and_latin_lookalikes_are_fixed():
+    raw = [{"text": "Мед ЧAСТНAЯ", "score": 0.9, "boxes": [0, 0, 300, 40], "variant": "v"},
+           {"text": "ZUEGG", "score": 0.9, "boxes": [0, 50, 120, 90], "variant": "v"},
+           {"text": "259", "score": 0.99, "boxes": [100, 200, 300, 340], "variant": "v"},
+           {"text": "99", "score": 0.9, "boxes": [310, 200, 360, 240], "variant": "v"},
+           {"text": "Без карты", "score": 0.9, "boxes": [320, 100, 460, 130], "variant": "v"}]
+    parsed = parse_price_tag_ocr({"raw_lines": raw})
+    assert parsed["product_name"] == "Мед ЧАСТНАЯ ZUEGG"
+    assert parsed["price_card"] == "259.99"

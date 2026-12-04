@@ -13,8 +13,13 @@ LENTA_USE_CV_DETECTOR=1
 LENTA_USE_OCR=1
 LENTA_OCR_ENGINE=auto
 LENTA_USE_LLM_REFINER=0
-LENTA_MAX_CROPS_PER_VIDEO=80
+LENTA_MAX_CROPS_PER_VIDEO=200
+LENTA_FRAMES_PER_TRACK=5
 ```
+
+## Docker
+
+См. [`Dockerfile`](Dockerfile): сборка из корня репозитория `docker build -f worker/Dockerfile -t shelfvision-worker .`; веса подключаются томом.
 
 ## Local run
 
@@ -23,7 +28,7 @@ pip install -r worker/requirements.txt
 python worker/worker.py
 ```
 
-`LENTA_OCR_ENGINE=auto` uses PaddleOCR first. If PaddleOCR fails at runtime, the worker falls back to EasyOCR instead of returning empty OCR rows.
+`LENTA_OCR_ENGINE=auto` uses PaddleOCR 3 (PP-OCRv5). Model downloads are retried on network errors; if PaddleOCR is unavailable and EasyOCR is installed separately, it is used instead.
 
 ## Flow
 

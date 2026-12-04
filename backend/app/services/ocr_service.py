@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -11,7 +12,16 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from app.config import OCR_ENABLED, OCR_ENGINE, OCR_LANG, OCR_PADDLE_LANG, OCR_TRY_ROTATIONS
+from app.config import (
+    OCR_ENABLED,
+    OCR_ENGINE,
+    OCR_INIT_RETRIES,
+    OCR_LANG,
+    OCR_PADDLE_DET_MODEL,
+    OCR_PADDLE_LANG,
+    OCR_PADDLE_REC_MODEL,
+    OCR_TRY_ROTATIONS,
+)
 from app.services.image_io import read_image
 
 logger = logging.getLogger(__name__)
@@ -21,6 +31,9 @@ _ocr_backend = ""
 _ocr_init_failed = False
 _paddle_runtime_failed = False
 _ocr_lock = Lock()
+# Отказ загрузки моделей не навсегда: через две минуты инициализация пробуется снова (сеть могла вернуться)
+_INIT_STATE = {"failed_at": 0.0}
+_INIT_RETRY_AFTER_S = 120
 
 
 def upscale(img: np.ndarray, scale: float = 3.0) -> np.ndarray:
@@ -48,7 +61,13 @@ def preprocess_variants(image: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def orientation_variants(image: np.ndarray) -> dict[str, np.ndarray]:
+def orientation_variants(image: np.ndarray, only: str | None = None) -> dict[str, np.ndarray]:
+    """Повороты кропа. only - один поворот (после того как ориентация метки определена по лучшему кадру)."""
+    if only:
+        turns = {"r0": None, "r90cw": cv2.ROTATE_90_CLOCKWISE, "r90ccw": cv2.ROTATE_90_COUNTERCLOCKWISE}
+        if only in turns:
+            return {only: image if turns[only] is None else cv2.rotate(image, turns[only])}
+
     variants = {"r0": image}
 
     if OCR_TRY_ROTATIONS:
@@ -132,6 +151,9 @@ def _get_ocr_engine() -> Any | None:
 
     requested_backend = OCR_ENGINE if OCR_ENGINE in {"easyocr", "paddle", "auto"} else "easyocr"
 
+    if _ocr_init_failed and time.time() - _INIT_STATE["failed_at"] > _INIT_RETRY_AFTER_S:
+        _ocr_init_failed = False
+
     if _ocr_init_failed:
         return None
 
@@ -151,41 +173,74 @@ def _get_ocr_engine() -> Any | None:
 
             if _ocr_engine is None:
                 _ocr_init_failed = True
+                _INIT_STATE['failed_at'] = time.time()
 
             return _ocr_engine
 
-        try:
-            from paddleocr import PaddleOCR
+        _ocr_engine = _create_paddle_engine()
+        _ocr_backend = "paddle" if _ocr_engine is not None else ""
 
-            _ocr_engine = PaddleOCR(use_angle_cls=False, lang=OCR_PADDLE_LANG, show_log=False)
-            _ocr_backend = "paddle"
-
-        except TypeError:
-            try:
-                from paddleocr import PaddleOCR
-
-                _ocr_engine = PaddleOCR(lang=OCR_PADDLE_LANG)
-                _ocr_backend = "paddle"
-
-            except Exception as exc:
-                logger.warning("PaddleOCR unavailable: %s", exc)
-
-                if requested_backend == "auto":
-                    _ocr_engine = _create_easyocr_engine()
-                    _ocr_backend = "easyocr" if _ocr_engine is not None else ""
-
-        except Exception as exc:
-            logger.warning("PaddleOCR unavailable: %s", exc)
-
-            if requested_backend == "auto":
-                _ocr_engine = _create_easyocr_engine()
-                _ocr_backend = "easyocr" if _ocr_engine is not None else ""
+        if _ocr_engine is None and requested_backend == "auto":
+            _ocr_engine = _create_easyocr_engine()
+            _ocr_backend = "easyocr" if _ocr_engine is not None else ""
 
         if _ocr_engine is None:
             _ocr_init_failed = True
+            _INIT_STATE['failed_at'] = time.time()
             return None
 
     return _ocr_engine
+
+
+def _paddle_model_candidates() -> list[tuple[str, str]]:
+    """Пары (детектор, распознавание): основная и запасные, чтобы сбой одной модели не отключал OCR."""
+    pairs = [
+        (OCR_PADDLE_DET_MODEL, OCR_PADDLE_REC_MODEL),
+        ("PP-OCRv5_mobile_det", OCR_PADDLE_REC_MODEL),
+        ("PP-OCRv5_server_det", "en_PP-OCRv5_mobile_rec"),
+    ]
+    return list(dict.fromkeys(pairs))
+
+
+def _create_paddle_engine() -> Any | None:
+    """PaddleOCR 3 с повторами при сетевых сбоях загрузки моделей; на PaddleOCR 2 - прежний способ."""
+    try:
+        from paddleocr import PaddleOCR
+    except Exception as exc:
+        logger.warning("PaddleOCR unavailable: %s", exc)
+        return None
+
+    delays = [5, 15, 45, 90, 180]
+
+    for det_name, rec_name in _paddle_model_candidates():
+        for attempt in range(max(1, OCR_INIT_RETRIES)):
+            try:
+                engine = PaddleOCR(
+                    text_detection_model_name=det_name,
+                    text_recognition_model_name=rec_name,
+                    use_doc_orientation_classify=False,
+                    use_doc_unwarping=False,
+                    use_textline_orientation=False,
+                )
+                logger.info("PaddleOCR models: det=%s rec=%s", det_name, rec_name)
+                return engine
+            except (TypeError, ValueError) as exc:
+                # Старый PaddleOCR 2: такие параметры ему неизвестны
+                logger.info("PaddleOCR 3 API unavailable (%s), trying the legacy one", exc)
+                try:
+                    return PaddleOCR(use_angle_cls=False, lang=OCR_PADDLE_LANG, show_log=False)
+                except Exception as legacy_exc:
+                    logger.warning("PaddleOCR unavailable: %s", legacy_exc)
+                    return None
+            except Exception as exc:
+                logger.warning(
+                    "PaddleOCR models %s/%s not loaded (attempt %s of %s): %s",
+                    det_name, rec_name, attempt + 1, OCR_INIT_RETRIES, str(exc)[:200],
+                )
+                if attempt + 1 < OCR_INIT_RETRIES:
+                    time.sleep(delays[min(attempt, len(delays) - 1)])
+
+    return None
 
 
 def _create_easyocr_engine() -> Any | None:
@@ -215,6 +270,7 @@ def _switch_to_easyocr() -> Any | None:
             _ocr_engine = None
             _ocr_backend = ""
             _ocr_init_failed = True
+            _INIT_STATE['failed_at'] = time.time()
             return None
 
         _ocr_engine = engine
@@ -411,6 +467,7 @@ def extract_text_from_image(img: np.ndarray) -> list[dict[str, Any]]:
 
 def run_multi_variant_ocr(
     image: np.ndarray | str | Path,
+    orientation: str | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     source = _coerce_image(image)
 
@@ -421,7 +478,7 @@ def run_multi_variant_ocr(
 
     results: dict[str, list[dict[str, Any]]] = {}
 
-    for orientation, oriented in orientation_variants(source).items():
+    for orientation_name, oriented in orientation_variants(source, orientation).items():
         for name, variant in preprocess_variants(oriented).items():
             if len(variant.shape) == 2:
                 variant = cv2.cvtColor(variant, cv2.COLOR_GRAY2BGR)
@@ -429,7 +486,7 @@ def run_multi_variant_ocr(
             lines = extract_text_from_image(variant)
 
             if lines:
-                results[f"{orientation}_{name}"] = lines
+                results[f"{orientation_name}_{name}"] = lines
 
     return results
 
@@ -561,7 +618,11 @@ def _select_best_orientation(
         if not texts:
             return -1
 
-        return sum(_line_score(text) for text in texts) + min(len(texts), 20) * 0.5
+        # PP-OCRv5 читает и вертикальные строки: поворот, где строки горизонтальны, предпочтительнее
+        boxes = [line.get("boxes") or [0, 0, 0, 0] for lines in group.values() for line in lines
+                 if len(str(line.get("text", ""))) >= 4]
+        flat = sum((b[2] - b[0]) >= (b[3] - b[1]) for b in boxes) / len(boxes) if boxes else 1.0
+        return (sum(_line_score(text) for text in texts) + min(len(texts), 20) * 0.5) * (0.5 + 0.5 * flat)
 
     best_name, best_group = max(
         grouped.items(),
@@ -625,20 +686,27 @@ def ocr_result_to_payload(
     plain_lines = merged_rows or [line["text"] for line in raw_lines]
     markdown = _to_markdown(rows_df)
 
+    orientation = ""
+    if results:
+        first = next(iter(results))
+        orientation = first.split(":", 1)[0] if ":" in first else _orientation_name(first)
+
     return {
         "raw_lines": raw_lines,
         "merged_rows": merged_rows,
         "markdown_table": markdown,
         "plain_text": "\n".join(plain_lines),
+        "orientation": orientation,
     }
 
 
-def extract_ocr_payload(image: np.ndarray | str | Path) -> dict[str, Any]:
+def extract_ocr_payload(image: np.ndarray | str | Path, orientation: str | None = None) -> dict[str, Any]:
+    """OCR кропа. orientation (r0, r90cw, r90ccw) фиксирует поворот; без него перебираются все."""
     if not OCR_ENABLED:
         return _empty_result()
 
     try:
-        return ocr_result_to_payload(run_multi_variant_ocr(image))
+        return ocr_result_to_payload(run_multi_variant_ocr(image, orientation))
 
     except Exception as exc:
         logger.warning("OCR pipeline failed: %s", exc)

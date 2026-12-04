@@ -76,10 +76,29 @@ def make_records(tmp_path, monkeypatch, ocr_by_crop):
         (crops / name).write_bytes(b"x")
         records.append({"crop_file": name, "quality_score": index / 10, "frame_timestamp_ms": 100, "x_min": 5})
     monkeypatch.setattr(
-        adapter, "extract_ocr_payload", lambda path: {"merged_rows": ocr_by_crop[path.name], "raw_lines": []}
+        adapter,
+        "extract_ocr_payload",
+        lambda path, orientation=None: {"merged_rows": ocr_by_crop[path.name], "raw_lines": []},
     )
     monkeypatch.setattr(adapter, "read_codes_from_image", lambda path: {"qr": "", "barcode": ""})
     return records
+
+
+def test_adapter_votes_across_frames_and_fixes_orientation(tmp_path, monkeypatch):
+    texts = {"best.jpg": ["Цена 99,90"], "f1.jpg": ["Цена 99,99"], "f2.jpg": ["Цена 99,99"]}
+    records = make_records(tmp_path, monkeypatch, texts)[:1]
+    records[0]["extra_crops"] = "f1.jpg|f2.jpg|missing.jpg"
+    seen = []
+
+    def fake_ocr(path, orientation=None):
+        seen.append((path.name, orientation))
+        return {"merged_rows": texts[path.name], "raw_lines": [{"text": texts[path.name][0]}], "orientation": "r90ccw"}
+
+    monkeypatch.setattr(adapter, "extract_ocr_payload", fake_ocr)
+    df = adapter._records_to_result_frame(tmp_path / "video.mp4", records)
+    assert df["price_discount"].tolist() == ["99.99"]
+    assert seen == [("best.jpg", None), ("f1.jpg", "r90ccw"), ("f2.jpg", "r90ccw")]
+    assert "frames=3" in df["additional_info"][0]
 
 
 def test_adapter_keeps_only_rows_with_price_evidence(tmp_path, monkeypatch):
@@ -133,6 +152,13 @@ def test_crop_saved_to_cyrillic_path(tmp_path, detector_core):
 
 def test_expand_bbox_is_clamped_to_frame(detector_core):
     assert detector_core.expand_bbox(0, 0, 100, 50, 105, 60, 0.1) == (0, 0, 105, 55)
+
+
+def test_track_keeps_best_frames_spread_in_time(detector_core):
+    track = detector_core.Track(track_id=1)
+    for frame, (time_ms, quality) in enumerate([(0, 0.5), (50, 0.7), (400, 0.6), (800, 0.9), (1200, 0.1)]):
+        track.update(detector_core.FrameSnapshot(time_ms, (0, 0, 1, 1), 0.5, 0, quality), frame, keep=3)
+    assert [(s.frame_timestamp_ms, s.quality_score) for s in track.top] == [(800, 0.9), (50, 0.7), (400, 0.6)]
 
 
 def test_track_keeps_best_snapshot(detector_core):
