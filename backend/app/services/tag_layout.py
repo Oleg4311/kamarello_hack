@@ -156,9 +156,9 @@ def prices(ocr_result: dict[str, Any], discount: str) -> tuple[str, str]:
     texts = [t.lstrip("0") or t for t, _ in wholes]
     whole = max(texts, key=texts.count)
     if len(whole) == 4:
-        # К крупной цене часто прилипает соседний знак («2259» вместо «259»): если другая копия кропа
-        # прочитала три последние цифры отдельно, верим ей
-        shorter = [t for t in texts if len(t) == 3 and whole.endswith(t)]
+        # К крупной цене часто прилипает соседний знак («2259» вместо «259»). Верим трём последним цифрам,
+        # только если их отдельно прочитали не реже, чем все четыре: настоящие цены тоже бывают четырёхзначными
+        shorter = [t for t in texts if len(t) == 3 and whole.endswith(t) and texts.count(t) >= texts.count(whole)]
         if shorter:
             whole = shorter[0]
     kop = max(kops, key=kops.count) if kops else ""
